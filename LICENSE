@@ -1,0 +1,45 @@
+Agent Hub License (free internal use, commercial license for everything else)
+
+Copyright (c) 2026 Giovanni Brees. All rights reserved except as granted below.
+
+This is not an open source license. It lets you use and adapt the software for your own work,
+free of charge, and reserves every other use for a separate commercial license.
+
+1. Free internal use. Any person or organization ("you") may, free of charge:
+   - copy the software, including into private repositories you control;
+   - change it in any way, including adapting it to your own systems, security rules and tools;
+   - install and run the original or your changed version to manage your own projects, your
+     internal work and the work you do for your clients, with your own employees and contractors
+     working on your behalf. What you build for clients with it is yours to deliver; the Agent Hub
+     itself stays with you.
+
+2. Needs a commercial license from the copyright holder:
+   - selling, giving or handing over the software, or a changed version, to clients or other third
+     parties, including installing it for them or setting it up in their accounts;
+   - selling, renting, lending, sublicensing or otherwise distributing it, changed or unchanged,
+     including as part of a template, package, course or product;
+   - publishing it or a changed version where people outside your organization can access it,
+     such as a public repository;
+   - offering it, or anything built from it, as a hosted, managed or white-label service;
+   - building a product that competes with it from it, its design, its documentation or its agent
+     rules.
+
+3. Notices. Keep this license and the copyright notice in every copy and changed version. You
+   may not remove or change them.
+
+4. GitHub. GitHub's Terms of Service let GitHub users view and fork public repositories on
+   GitHub. A fork is covered by this license; forking gives no further rights.
+
+5. Feedback. Ideas, changes or reports you send to the copyright holder may be used by the
+   copyright holder for any purpose without obligation to you.
+
+6. Ending. Your permission ends automatically if you break these terms and do not fix the breach
+   within 30 days of notice. You must then stop using the software and delete all copies.
+
+7. No warranty. The software is provided "as is", without warranty of any kind. The copyright
+   holder is not liable for any claim, damages or other liability arising from the software or
+   its use. You are responsible for checking that the software and your changes meet your own
+   security and compliance requirements.
+
+Commercial license: contact the copyright holder through https://github.com/giovannibrees for a
+price.

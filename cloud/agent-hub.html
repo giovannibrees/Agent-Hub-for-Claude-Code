@@ -1,0 +1,2018 @@
+<title>Agent Hub</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout: control room. Frosted header, four status tiles, decisions in the main column and the
+   crew (agents, projects) in a side rail; one column on phones.
+   Color roles: --accent is for actions (buttons, links); --attn is only for what needs the CEO. */
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --sunk: #eef0f4;
+  --ink: #0e1626;
+  --muted: #3f4859;
+  --line: #d5dae2;
+  --accent: #3355e0;
+  --accent-ink: #ffffff;
+  --accent-tint: #e9eefd;
+  --attn: #c2570b;
+  --attn-ink: #ffffff;
+  --attn-tint: #fdf0e4;
+  --ok: #138a55;
+  --ok-tint: #e3f4eb;
+  --idle: #a3aab6;
+  --warn: #9a5b06;
+  --error: #c0262d;
+  --header: rgba(245, 246, 248, .82);
+  --shadow: 0 1px 2px rgba(14, 22, 38, .05), 0 6px 16px -6px rgba(14, 22, 38, .08);
+  --display: "Geist", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: "Geist", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  --radius: 12px;
+  --radius-sm: 9px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0e14; --surface: #131823; --sunk: #0f131b; --ink: #f1f3f7; --muted: #b4bccb; --line: #2e3746;
+    --accent: #8099ff; --accent-ink: #0b1030; --accent-tint: #1a2140; --attn: #f4a340; --attn-ink: #1f1203;
+    --attn-tint: #2b1f12; --ok: #4cc58c; --ok-tint: #12291f; --idle: #566070; --warn: #e3b25a; --error: #f38b7f;
+    --header: rgba(11, 14, 20, .78); --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 20px -10px rgba(0, 0, 0, .5);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b0e14; --surface: #131823; --sunk: #0f131b; --ink: #f1f3f7; --muted: #b4bccb; --line: #2e3746;
+  --accent: #8099ff; --accent-ink: #0b1030; --accent-tint: #1a2140; --attn: #f4a340; --attn-ink: #1f1203;
+  --attn-tint: #2b1f12; --ok: #4cc58c; --ok-tint: #12291f; --idle: #566070; --warn: #e3b25a; --error: #f38b7f;
+  --header: rgba(11, 14, 20, .78); --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 20px -10px rgba(0, 0, 0, .5);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 1200px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: 21px; font-weight: 600; letter-spacing: -.015em; display: inline-flex; align-items: center; gap: 10px; }
+h1::before { content: ""; width: 24px; height: 24px; border-radius: 7px; flex: none;
+  background: radial-gradient(circle at 50% 50%, var(--accent-ink) 0 3px, transparent 3.5px), var(--accent); }
+h2 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+h3 { font-size: 19px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; }
+a { color: var(--accent); text-underline-offset: 2px; }
+button { font: inherit; cursor: pointer; color: inherit; }
+button:focus-visible, input:focus, select:focus, textarea:focus, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Header */
+.top { background: var(--header); -webkit-backdrop-filter: saturate(1.4) blur(14px); backdrop-filter: saturate(1.4) blur(14px);
+  border-bottom: 1px solid var(--line); position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; }
+.top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 12px; }
+.brand { min-width: 0; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.live { color: var(--muted); font-size: 16px; display: inline-flex; align-items: center; gap: 7px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 8px; font-variant-numeric: tabular-nums; }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-tint); }
+.live.off::before { background: var(--idle); box-shadow: none; }
+.top-actions { display: flex; gap: 8px; }
+.top .btn { white-space: nowrap; }
+.top-actions .btn:last-child { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.top-actions .btn:last-child:hover { filter: brightness(1.15); }
+
+/* Status tiles */
+.strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-block: 24px 8px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; text-align: left;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; box-shadow: var(--shadow);
+  transition: transform .15s, border-color .15s; }
+.tile:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); transform: translateY(-1px); }
+.tile b { font: 600 34px/1.05 var(--display); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 16px; font-weight: 500; overflow-wrap: break-word; hyphens: auto; }
+.tile.hot { background: var(--attn-tint); border-color: color-mix(in srgb, var(--attn) 40%, transparent); }
+.tile.hot b, .tile.hot span { color: var(--attn); }
+
+/* Project tabs */
+.ptabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.ptab { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 7px 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 8px; }
+.ptab:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ptab.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.ptab.done { color: var(--muted); }
+.ptab.on.done { color: var(--bg); }
+.ptab .badge { padding: 3px 8px; }
+
+/* Panels (add project, message all leads) */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; margin-top: 16px; box-shadow: var(--shadow); }
+.panel h2 { margin-bottom: 14px; }
+.form { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form .full { grid-column: 1 / -1; }
+.form label { display: grid; gap: 6px; color: var(--muted); font-size: 16px; font-weight: 500; }
+.steps { margin: 0; padding-left: 22px; }
+.steps li { margin: 0 0 16px; }
+.cmd { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
+.cmd code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 15px/1.55 var(--mono); background: var(--sunk); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; }
+
+/* Board */
+.board { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 32px; align-items: start; margin-top: 20px; padding-bottom: 56px; }
+.rail { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 76px); display: grid; gap: 28px; }
+.block { display: grid; gap: 12px; margin-bottom: 36px; }
+.rail .block { margin-bottom: 0; }
+.count { font: 500 15px/1 var(--sans); color: var(--muted); background: var(--sunk); border-radius: 999px; padding: 4px 9px; font-variant-numeric: tabular-nums; }
+.count:empty { display: none; }
+.badge { background: var(--attn); color: var(--attn-ink); font: 600 15px/1 var(--sans); border-radius: 999px; padding: 5px 10px; font-variant-numeric: tabular-nums; }
+.badge.zero { background: var(--sunk); color: var(--muted); }
+.empty, .note { color: var(--muted); margin: 0; }
+.empty { border: 1px dashed var(--line); border-radius: var(--radius); padding: 18px 20px; }
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary h2::after { content: "Show"; font: 500 15px var(--sans); color: var(--accent); margin-left: auto; }
+details[open] > summary h2::after { content: "Hide"; }
+details > summary + * { margin-top: 12px; }
+.banner { background: var(--accent-tint); color: var(--ink); border-radius: var(--radius); padding: 12px 16px; margin-top: 20px; }
+#limit-banner, #perm { background: var(--attn-tint); }
+
+/* Filters and inputs */
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.filters label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+select, input[type=text], input[type=search], input[type=number], textarea { font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; transition: border-color .15s; }
+select:hover, input:hover, textarea:hover { border-color: color-mix(in srgb, var(--muted) 45%, var(--line)); }
+select { min-width: 150px; max-width: 100%; }
+input[type=text] { flex: 1; min-width: 0; }
+textarea { width: 100%; resize: vertical; line-height: 1.5; }
+.link { background: none; border: 0; color: var(--accent); padding: 6px 0; font-weight: 500; }
+.link:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* Cards */
+.cards { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; min-width: 0;
+  display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); box-shadow: var(--shadow); overflow-wrap: break-word; }
+.card h3, .card .meta, .card li, .card p, .card .rec { overflow-wrap: anywhere; }
+.card .tablewrap { max-width: 100%; }
+.card > * { margin: 0; min-width: 0; }
+.card.needs { border-color: color-mix(in srgb, var(--attn) 45%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--attn) 10%, transparent), var(--shadow); }
+.card.closed { background: transparent; box-shadow: none; }
+.card.closed h3 { font-weight: 500; color: var(--muted); }
+.meta { color: var(--muted); font-size: 16px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.chip { font: 500 15px/1 var(--sans); padding: 5px 9px; border-radius: 999px; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); }
+.chip.hot { background: var(--attn); border-color: var(--attn); color: var(--attn-ink); }
+.chip.soft { background: var(--attn-tint); border-color: transparent; color: var(--attn); }
+.card ul, .card ol { padding-left: 22px; display: grid; gap: 4px; }
+.card li { overflow-wrap: anywhere; }
+.rec-n { display: block; color: var(--accent); font-size: 16px; font-weight: 500; }
+.rec { background: var(--accent-tint); border-radius: var(--radius-sm); padding: 12px 14px; }
+.rec strong { color: var(--accent); }
+.timer { color: var(--muted); font-size: 16px; }
+.violation { color: var(--warn); font-size: 16px; }
+.answer { padding-top: 10px; border-top: 1px solid var(--line); }
+.answer strong { color: var(--accent); }
+.evidence { font-family: var(--mono); font-size: 16px; color: var(--muted); }
+.shot img { max-width: 100%; max-height: 380px; border: 1px solid var(--line); border-radius: var(--radius-sm); display: block; }
+.tablewrap { overflow-x: auto; }
+.colors { border-collapse: collapse; }
+.colors td, .colors th { white-space: nowrap; text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+.colors th { color: var(--muted); font-size: 16px; }
+.swatch { width: 30px; height: 22px; border-radius: 6px; border: 1px solid var(--line); display: inline-block; vertical-align: middle; }
+.hex { font-family: var(--mono); font-size: 16px; }
+
+/* Buttons */
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: var(--radius-sm); padding: 8px 15px;
+  font-size: 16px; font-weight: 500; line-height: 1.4; transition: border-color .15s, background .15s, filter .15s; }
+.btn:hover { border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); background: var(--sunk); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 1px 2px rgba(14, 22, 38, .12); }
+.btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
+.btn:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; }
+.hint { color: var(--muted); font-size: 16px; }
+.error { color: var(--error); }
+.needs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 16px; min-width: 0; }
+.alerts select { min-width: 0; padding: 5px 10px; font-size: 16px; }
+.block > * { min-width: 0; }
+.card .row input { min-width: 0; }
+
+/* Cost and GitHub status */
+.cost { display: grid; gap: 6px; margin-block: 4px; }
+.cost p { margin: 0; }
+.cost .chip { white-space: nowrap; }
+.cost .bar { height: 6px; border-radius: 3px; background: var(--sunk); overflow: hidden; }
+.cost .bar span { display: block; height: 100%; background: var(--ok); border-radius: 3px; }
+.cost.near .bar span { background: var(--warn); }
+.cost.over .bar span { background: var(--error); }
+.budget { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 16px; }
+.budget input { width: 7em; max-width: 100%; }
+.gh { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 16px; }
+.gh a { color: var(--accent); }
+.gh-line { margin: 0; }
+.ci { font-weight: 600; }
+.ci::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--idle); }
+.ci.pass { color: var(--ok); } .ci.pass::before { background: var(--ok); }
+.ci.fail { color: var(--error); } .ci.fail::before { background: var(--error); }
+.brief-help summary { cursor: pointer; color: var(--accent); font-weight: 500; }
+.brief-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; padding: 14px; background: var(--sunk); border-radius: var(--radius-sm); }
+.brief-grid .full { grid-column: 1 / -1; }
+@media (max-width: 600px) { .brief-grid { grid-template-columns: minmax(0, 1fr); } }
+.limit { color: var(--warn); font-weight: 600; }
+.asleep { color: var(--error); font-weight: 600; }
+
+/* Progress steps */
+.progress-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.progress-top > :last-child { color: var(--muted); font-size: 16px; font-variant-numeric: tabular-nums; }
+.steps-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.card .steps-list { padding: 0; }
+.steps-list li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; }
+.steps-list .ico { width: 20px; height: 20px; margin-top: 2px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 11px/1 var(--sans); background: var(--sunk); color: var(--muted); }
+.steps-list .done { color: var(--ink); }
+.steps-list .done .ico { background: var(--ok-tint); color: var(--ok); }
+.steps-list .now { font-weight: 600; }
+.steps-list .now .ico { background: var(--surface); color: transparent; box-shadow: inset 0 0 0 2px var(--accent); position: relative; }
+.steps-list .now .ico::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.8s ease-in-out infinite; }
+.steps-list .now .ico { grid-template-areas: "x"; } .steps-list .now .ico::after { grid-area: x; }
+.steps-list .you { font-weight: 600; color: var(--attn); }
+.steps-list .you .ico { background: var(--attn); color: var(--attn-ink); }
+.steps-list .todo { color: var(--muted); }
+.steps-list .ico { font-size: 12px; }
+.steps-list .todo .ico { background: transparent; color: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
+.steps-list .hint { font-weight: 400; font-size: 16px; }
+@keyframes pulse { 50% { transform: scale(.6); opacity: .55; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.undo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; background: var(--sunk); border-radius: var(--radius-sm); padding: 8px 12px; }
+.snooze { min-width: 0; width: auto; }
+.attach-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 16px; }
+.attach-row .file { color: var(--muted); }
+.shelf summary { cursor: pointer; color: var(--muted); font-weight: 600; margin-block: 6px; display: flex; align-items: center; gap: 8px; }
+.search { display: grid; gap: 6px; color: var(--muted); font-size: 16px; font-weight: 500; }
+.search input { width: 100%; padding: 10px 14px; }
+.cloud-start { display: grid; gap: 10px; justify-items: start; margin-block: 8px 16px; }
+.cloud-start label { display: grid; gap: 4px; }
+#add-result summary { cursor: pointer; color: var(--accent); margin-block: 8px; }
+
+/* Rail: agents. Actions sit on one row as small pills. */
+.crew { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.agent { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; transition: background .15s; }
+.agent > * { flex: 1 0 100%; min-width: 0; }
+.agent:hover { background: color-mix(in srgb, var(--sunk) 60%, transparent); }
+.agent:first-child { border-top: 0; }
+.agent-top { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.maincol, .rail { min-width: 0; }
+.agent-name { font-weight: 600; background: none; border: 0; padding: 0; text-align: left; font-size: 17px; }
+.agent-name:hover { color: var(--accent); }
+.agent-when { margin-left: auto; color: var(--muted); font-size: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); flex: none; }
+.dot.running { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-tint); }
+.dot.waiting { background: var(--attn); box-shadow: 0 0 0 3px var(--attn-tint); }
+.agent p { margin: 0; color: var(--muted); font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent p.limit, .agent p.asleep, .agent p.hint { white-space: normal; }
+.agent .waiting-text { color: var(--attn); font-weight: 600; }
+.agent > .agent-links, .agent > div:last-child:not(.row) { flex: 0 0 auto; margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+.agent-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.agent .link, .agent-links a { font-size: 16px; font-weight: 500; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); text-decoration: none; line-height: 1.4; }
+.agent .link:hover, .agent-links a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.agent .row { margin-top: 6px; }
+
+.team-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-actions .btn { padding: 6px 12px; font-size: 15px; }
+
+/* Proof of work on delivery cards */
+.proof { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 14px; background: var(--surface); }
+.proof-title { margin: 0 0 6px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.proof ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.proof li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; }
+.proof .yes .mark { color: var(--ok); font-weight: 700; }
+.proof .no { color: var(--muted); }
+.chip.ok { background: var(--ok-tint); border-color: transparent; color: var(--ok); }
+
+/* Card linked from an alert */
+.card.flash { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent), var(--shadow); transition: box-shadow .3s; }
+
+/* Focus view: only what needs the CEO (handy on a phone) */
+body.focus .rail, body.focus .strip, body.focus #progress-block, body.focus #digest-block,
+body.focus #flags-block, body.focus #ideas-block, body.focus .block:has(#feed), body.focus #ptabs { display: none !important; }
+body.focus .board { grid-template-columns: minmax(0, 1fr); }
+#focus-toggle[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--accent); }
+
+/* First-run checklist */
+.setup-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
+.setup-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; }
+.setup-list .mark { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 12px; }
+.setup-list .done .mark { background: var(--ok-tint); color: var(--ok); border-color: transparent; }
+.setup-list .done strong { color: var(--muted); font-weight: 500; }
+
+/* Problems view: one state per agent */
+.st-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.st-summary:empty { display: none; }
+.st { display: inline-block; font: 600 13px/1 var(--sans); padding: 4px 8px; border-radius: 999px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+.agent p .st { margin-right: 4px; }
+.st-working { background: var(--ok-tint); color: var(--ok); }
+.st-you { background: var(--attn-tint); color: var(--attn); }
+.st-stalled { background: var(--error); color: #fff; }
+.st-resting { background: var(--accent-tint); color: var(--accent); }
+.agent.st-row-stalled { background: color-mix(in srgb, var(--error) 7%, transparent); }
+
+/* Rail: projects */
+.project { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 10px; min-width: 0; box-shadow: var(--shadow); }
+.project-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; align-items: baseline; }
+.project-top > * { min-width: 0; }
+.pstatus { margin: 0; color: var(--muted); font-size: 16px; }
+.pstatus strong { color: var(--attn); }
+.start-row { display: grid; gap: 6px; justify-items: start; }
+.start-row .btn { white-space: nowrap; }
+.project p { margin: 0; color: var(--muted); font-size: 16px; }
+.seg { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--sunk); }
+.seg span { display: block; height: 100%; }
+.seg .done { background: var(--ok); }
+.seg .review { background: var(--accent); }
+.seg .in-progress { background: var(--attn); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 16px; font-variant-numeric: tabular-nums; }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--sunk); }
+.legend i.done { background: var(--ok); } .legend i.review { background: var(--accent); } .legend i.in-progress { background: var(--attn); }
+.project summary { color: var(--accent); font-size: 16px; font-weight: 500; }
+.digest { margin: 0; padding: 14px 18px 14px 34px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 6px; box-shadow: var(--shadow); }
+.digest b { font-weight: 600; }
+.pf { display: grid; grid-template-columns: 1fr 72px; gap: 8px; }
+.pf input[type=text] { min-width: 0; }
+.pf > input:nth-of-type(n+3), .pf > button, .pf > label { grid-column: 1 / -1; }
+.plist { list-style: none; padding: 0; margin: 0; }
+.plist li { padding: 8px 0; border-top: 1px solid var(--line); display: grid; gap: 2px; font-size: 16px; }
+.plist .link { padding: 0; font-size: 16px; }
+.pf label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 16px; }
+.pf label select { flex: 1; min-width: 0; padding: 5px 8px; }
+.auto { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 16px; }
+.prio { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 16px; }
+.prio select { min-width: 0; padding: 4px 8px; font-size: 16px; }
+.tasks { list-style: none; padding: 0; margin: 0; }
+.tasks li { padding: 8px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: auto 1fr; gap: 0 10px; font-size: 16px; }
+.tid { font-family: var(--mono); font-size: 16px; color: var(--muted); padding-top: 2px; }
+.tstatus { grid-column: 2; color: var(--muted); font-size: 16px; }
+.tasks .gh { grid-column: 2; }
+.tstatus.in-progress { color: var(--attn); }
+
+@media (max-width: 960px) {
+  .board { grid-template-columns: minmax(0, 1fr); }
+  .rail { position: static; }
+}
+@media (max-width: 600px) {
+  .actions .btn, .undo .btn { min-height: 44px; }
+  .top { position: static; }
+  .top-row { flex-wrap: wrap; row-gap: 10px; }
+  .top-actions { width: 100%; }
+  .top-actions .btn { flex: 1 1 0; min-width: 0; white-space: normal; }
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; gap: 10px; }
+  .tile b { font-size: 28px; }
+  .form { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 16px; }
+  .actions .btn { flex: 1 1 45%; }
+  .filters select { min-width: 0; flex: 1 1 45%; }
+}
+@media (max-width: 400px) {
+  .top-actions { flex-direction: column; }
+  .top-actions .btn { width: 100%; }
+  .project, .card { padding: 14px 12px; }
+  .tile { padding: 12px; }
+  .tile span { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<header class="top">
+  <div class="wrap top-row">
+    <div class="brand"><h1>Agent Hub</h1><span class="live off" id="refreshed">Connecting</span></div>
+    <div class="top-actions"><button type="button" class="btn" id="focus-toggle" aria-pressed="false">Only what needs me</button><button type="button" class="btn" id="bc-toggle">Message all leads</button><button type="button" class="btn" id="add-toggle">Add project</button></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="banner" id="offline" hidden>This page needs its database to work. Open it from claude.ai while signed in.</p>
+  <p class="banner demo" id="demo-banner" hidden>Demo with sample data: click anything, nothing is saved. <a href="https://github.com/giovannibrees/Agent-Hub-for-Claude-Code" target="_blank" rel="noopener">Get your own Agent Hub</a></p>
+  <p class="banner" id="perm" hidden>Your answers cannot be saved: this page is not allowed to save to its database. <button type="button" class="btn" id="perm-fix">Allow saving</button></p>
+
+  <nav class="strip" aria-label="Summary">
+    <button type="button" class="tile" data-jump="needs-block" id="tile-needs"><b id="needs-count">0</b><span>Need you</span></button>
+    <button type="button" class="tile" data-jump="agents-block"><b id="t-running">0</b><span id="t-running-label">Agents running</span></button>
+    <button type="button" class="tile" data-jump="deliveries-block"><b id="t-deliveries">0</b><span>Deliveries to review</span></button>
+    <button type="button" class="tile" data-jump="ideas-block"><b id="t-ideas">0</b><span>Ideas parked</span></button>
+  </nav>
+
+  <section class="panel setup" id="setup" hidden aria-label="Set up this hub">
+    <div class="needs-head"><h2>Set up this hub</h2><button type="button" class="link" id="setup-hide">Hide</button></div>
+    <ol class="setup-list" id="setup-list"></ol>
+  </section>
+
+  <nav class="ptabs" id="ptabs" aria-label="Projects" hidden></nav>
+
+  <section class="panel" id="bc-panel" hidden>
+    <h2>Message all leads</h2>
+    <form id="bc-form" class="form">
+      <label for="bc-text" class="full">Every project lead gets this on its next check (within about 30 minutes) and passes it on to its agents where it applies.
+        <textarea id="bc-text" rows="3" maxlength="800" required placeholder="Example: pause all deploys until Monday; the payment provider is changing."></textarea></label>
+      <div class="actions full"><button class="btn primary" type="submit" id="bc-send">Send to all leads</button><button class="btn" type="button" id="bc-cancel">Cancel</button></div>
+      <p class="hint full" id="bc-status" hidden></p>
+    </form>
+  </section>
+
+  <section class="panel" id="add-panel" hidden>
+    <h2>Add project</h2>
+    <form id="add-form" class="form">
+      <label for="f-name">Project name <input type="text" id="f-name" required placeholder="gym-app"></label>
+      <label for="f-team">Team <select id="f-team">
+        <option value="lead, builder, checker" selected>Lean: lead, builder, checker (recommended)</option>
+        <option value="lead, builder">Solo: lead, builder</option>
+        <option value="lead, builder, reviewer, security">Standard: lead, builder, reviewer, security</option>
+        <option value="lead, builder, reviewer, codex, security">Claude + Codex: lead, builder, reviewer, codex, security</option>
+        <option value="lead, designer, builder, builder-2, reviewer, qa">Product: lead, designer, 2 builders, reviewer, qa</option>
+        <option value="lead, architect, builder, builder-2, reviewer, security, qa">Secure: lead, architect, 2 builders, reviewer, security, qa</option>
+        <option value="lead, builder, reviewer, security, cleanup, usertest">Review: lead, builder, reviewer, security, cleanup, usertest</option>
+      </select></label>
+      <label for="f-agents">Agents (edit to customize) <input type="text" id="f-agents" value="lead, builder, checker" placeholder="lead, builder, checker"></label>
+      <label for="f-priority">Priority <select id="f-priority"><option value="P1">P1, most important</option><option value="P2" selected>P2, normal</option><option value="P3">P3, when there is time</option></select></label>
+      <label for="f-kind">What are you building? <select id="f-kind">
+        <option value="saas">SaaS: accounts, payments, a landing page</option>
+        <option value="webapp">Web app: works on phones and desktops</option>
+        <option value="landing">Landing page or website</option>
+        <option value="tool">Internal tool for my team</option>
+        <option value="other" selected>Something else, or a change to an existing app</option>
+      </select></label>
+      <label for="f-size">How big is it? <select id="f-size">
+        <option value="quick">Quick fix: straight to build, no plan card</option>
+        <option value="feature" selected>Feature: a short plan for you to approve</option>
+        <option value="product">New product: brief, product spec, architecture, then tasks</option>
+      </select></label>
+      <label for="f-live">Live URL, where it runs for real (optional) <input type="text" id="f-live" placeholder="yourapp.com, or leave empty for a new app"></label>
+      <label for="f-repo" class="full">GitHub repo or folder (optional) <input type="text" id="f-repo" placeholder="github.com/you/gym-app or /Users/you/Projects/gym-app"></label>
+      <details class="full brief-help" id="brief-help"><summary>Help me write the brief</summary>
+        <div class="brief-grid">
+          <label for="b-what" class="full">What is it? <input type="text" id="b-what" placeholder="A class booking app for my gym"></label>
+          <label for="b-who" class="full">Who uses it? <input type="text" id="b-who" placeholder="Members, many over 60, mostly on phones; the owner adds classes"></label>
+          <label for="b-must" class="full">Must have (one per line) <textarea id="b-must" rows="3" placeholder="Members book and cancel classes&#10;Owner adds and edits classes&#10;Reminder email the day before"></textarea></label>
+          <label for="b-out" class="full">Not now (out of scope) <input type="text" id="b-out" placeholder="Payments, a native app, chat"></label>
+          <label for="b-deadline">Deadline <input type="text" id="b-deadline" placeholder="4 weeks"></label>
+          <label for="b-where">Where it runs (optional) <input type="text" id="b-where" placeholder="Cloudflare, Vercel, App Store"></label>
+          <div class="full"><button type="button" class="btn" id="b-write">Write the brief</button> <span class="hint" id="b-msg" role="status"></span></div>
+        </div>
+      </details>
+      <label for="f-brief" class="full">Brief <textarea id="f-brief" rows="7" required placeholder="What the app is, who it is for, must-have features, what is out of scope, deadline. The lead agent turns this into a plan and asks you to approve it."></textarea></label>
+      <div class="actions full"><button class="btn primary" type="submit" id="f-submit">Create project</button><button class="btn" type="button" id="add-cancel">Cancel</button></div>
+      <p class="error full" id="add-error" hidden></p>
+    </form>
+    <div id="add-result" hidden></div>
+  </section>
+
+  <div class="board">
+    <div class="maincol">
+      <section class="block" id="progress-block" hidden>
+        <h2>Progress</h2>
+        <div id="progress" class="cards"></div>
+      </section>
+      <section class="block" id="digest-block" hidden>
+        <h2>Last 24 hours</h2>
+        <ul class="digest" id="digest"></ul>
+      </section>
+      <section class="block" id="needs-block">
+        <div class="needs-head"><h2>Needs you</h2>
+          <label class="alerts" id="alerts-wrap" hidden>Phone alerts <select id="alerts-level">
+            <option value="important">Important cards</option><option value="all">Every card</option><option value="off">Off</option></select></label></div>
+        <p class="error" id="alerts-err" hidden></p>
+        <p class="banner" id="limit-banner" hidden></p>
+        <div id="needs" class="cards"><p class="empty">Nothing needs you right now.</p></div>
+        <details class="shelf" id="snoozed-wrap" hidden><summary>Snoozed <span class="count" id="snoozed-count"></span></summary>
+          <p class="note">Snoozed cards come back by themselves at their time. A reversible card's 4-hour clock keeps running while it is snoozed.</p>
+          <div id="snoozed" class="cards"></div></details>
+      </section>
+      <section class="block" id="deliveries-block" hidden>
+        <h2>Deliveries <span class="count" id="deliveries-count"></span></h2>
+        <div id="deliveries" class="cards"></div>
+        <details class="shelf" id="deliveries-old-wrap" hidden><summary>Older than 3 days <span class="count" id="deliveries-old-count"></span></summary><div id="deliveries-old" class="cards"></div></details>
+      </section>
+      <section class="block" id="flags-block" hidden>
+        <h2>Lead agent flags <span class="count" id="flags-count"></span></h2>
+        <div id="flags" class="cards"></div>
+        <details class="shelf" id="flags-old-wrap" hidden><summary>Older than 3 days <span class="count" id="flags-old-count"></span></summary><div id="flags-old" class="cards"></div></details>
+      </section>
+      <section class="block">
+        <h2>Feed</h2>
+        <label class="search" for="search">Search all cards <input type="search" id="search" data-search="1" placeholder="Words from a title, bullet, answer, agent or project" autocomplete="off"></label>
+        <form class="filters" id="filters" aria-label="Filters">
+          <label for="flt-agent">Agent</label><select id="flt-agent"></select>
+          <label for="flt-project">Project</label><select id="flt-project"></select>
+          <label for="flt-type">Type</label><select id="flt-type"></select>
+          <button type="button" id="flt-clear" class="link">Clear filters</button>
+        </form>
+        <div id="feed" class="cards"><p class="empty">Agents' updates appear here, newest first.</p></div>
+      </section>
+      <section class="block" id="ideas-block">
+        <details id="ideas-details">
+          <summary><h2>Ideas backlog <span class="count" id="ideas-count">0</span></h2></summary>
+          <div class="cards">
+            <p class="note" id="ideas-note">New ideas and unplanned features wait here until the build is complete. Nothing here gets built without you.</p>
+            <div id="ideas" class="cards"></div>
+          </div>
+        </details>
+      </section>
+      <p class="hint" id="maintenance"></p>
+    </div>
+
+    <aside class="rail">
+      <section class="block" id="agents-block">
+        <h2>Agents <span class="count" id="agents-count"></span></h2>
+        <p class="st-summary" id="agents-summary"></p>
+        <div id="agents" class="crew"><p class="empty">No agents yet. Add a project, then start its agents with the lines it gives you.</p></div>
+      </section>
+      <section class="block" id="projects-block" hidden>
+        <h2>Projects</h2>
+        <div id="projects" class="cards"></div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+'use strict';
+// Filled in at publish time so start lines can point agents at this page.
+const HUB_URL = 'HUB_URL_PLACEHOLDER';
+const STALE_MIN = 30;
+// Each hub has its own title ("Recipe Box Hub"); the tab shows it with the count of open cards.
+const BASE_TITLE = (document.title || 'Agent Hub').replace(/^\(\d+\)\s*/, '');
+const TYPE_LABEL = { status: 'Status', question: 'Question', approval: 'Approval', delivery: 'Delivery', idea: 'Idea', handover: 'Handover', audit: 'Audit' };
+const DECISION_LABEL = { approve: 'Approved', feedback: 'Feedback', more_info: 'Asked for more info', reject: 'Not approved', auto: 'Auto-proceeded (no answer in 4h)', ship: 'Ship it' };
+const MEANING = {
+  approve: 'Approved. Proceed with your recommendation (all numbered recommendations if batched).',
+  feedback: 'Follow the feedback text. Numbered answers map to your numbered questions.',
+  more_info: 'Not decided yet. Post a new item with reply_to set to this id that gives the missing information.',
+  reject: 'Not approved. Do not do this. Continue other work; post a new question only if you are blocked.',
+  ship: 'Ship it. Merge this delivery, deploy it the way the project deploys, then load the live URL and confirm the change is there (protocol section 7, Ship it).',
+};
+const KIND_LABEL = { saas: 'SaaS', landing: 'Landing page', webapp: 'Web app', tool: 'Internal tool', other: 'Other' };
+const host = (u) => { try { return new URL(/^https?:/.test(u) ? u : `https://${u}`).host; } catch (e) { return String(u || ''); } };
+
+let db = null;
+let searchQ = '';
+// The demo page (demo/) defines window.HUB_DEMO with an in-memory database and sample data.
+function useCap(name) {
+  if (window.HUB_DEMO) return window.HUB_DEMO.use(name);
+  return window.claude && window.claude.use ? window.claude.use(name) : Promise.resolve(null);
+}
+const S = { items: [], agents: [], projects: [], tasks: [], unread: [], personas: [] };
+// Delete buttons armed by a first click (key -> time); a second click within 5 seconds deletes.
+const armed = {};
+const isArmed = (key) => armed[key] && Date.now() - armed[key] < 5000;
+const openDetails = new Set(); // details sections the viewer opened, kept open across re-renders
+const pfDrafts = {};            // customer profile form drafts per project
+const drafts = {};
+const msgDrafts = {};
+let filters = { agent: '', project: '', type: '' };
+try { filters = Object.assign(filters, JSON.parse(localStorage.getItem('hub-filters') || '{}')); } catch (e) { /* storage blocked */ }
+
+// Invisible characters (zero-width, bidirectional controls, Unicode tags) can hide instructions in
+// text. The page never shows or saves them, and warns on a card that contained them.
+const HIDDEN_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
+const HAS_HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
+function clean(s) { return String(s == null ? '' : s).replace(HIDDEN_CHARS, ''); }
+function hasHidden(it) { try { return HAS_HIDDEN.test(JSON.stringify(it)); } catch (e) { return false; } }
+function esc(s) { return clean(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function slug(s) { return String(s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60); }
+function ms(iso) { const t = Date.parse(iso || ''); return isNaN(t) ? 0 : t; }
+function ago(iso) {
+  if (!ms(iso)) return 'never';
+  const s = Math.max(0, (Date.now() - ms(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+function until(iso) {
+  const s = (ms(iso) - Date.now()) / 1000;
+  if (s <= 0) return null;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+function saveFilters() { try { localStorage.setItem('hub-filters', JSON.stringify(filters)); } catch (e) { /* ignore */ } }
+function passes(it) {
+  return (!filters.agent || it.agent === filters.agent || it.to_agent === filters.agent)
+    && (!filters.project || it.project === filters.project) && (!filters.type || it.type === filters.type);
+}
+const PRIO_RANK = { P1: 0, P2: 1, P3: 2 };
+function projectPrio(name) { const p = S.projects.find((x) => x.name === name); return (p && p.priority) || 'P2'; }
+function unreadFor(id) { return S.unread.find((a) => a.item_id === id || a.id === id); }
+function arr(x) { return Array.isArray(x) ? x : (x ? [x] : []); }
+
+// Items are written by agents: check the protocol so problems are visible on the card.
+function violations(it) {
+  const v = [];
+  const b = arr(it.bullets);
+  if (b.length > 5) v.push(`${b.length} bullets (max 5)`);
+  if ((it.type === 'question' || it.type === 'approval') && !it.recommendation) v.push('no recommendation');
+  if ((it.type === 'question' || it.type === 'approval') && typeof it.reversible !== 'boolean') v.push('reversible not set');
+  if (it.type === 'delivery' && !arr(it.verification).length) v.push('no test evidence');
+  if (it.type === 'delivery' && !arr(it.links).length) v.push('no link to the result');
+  const text = [it.title].concat(arr(it.bullets)).join(' ');
+  const hasImage = arr(it.attachments).some((a) => (typeof a === 'object' && a.kind === 'image') || /\.(png|jpe?g|gif|webp)(\?|$)/i.test(typeof a === 'string' ? a : a.url || ''));
+  if (['question', 'approval', 'delivery'].includes(it.type) && /\b(ui|ux|layout|screens?|buttons?|design|header|zoom|css|mockups?|colou?rs?)\b/i.test(text) && !hasImage) v.push('UI related without a screenshot');
+  if ((it.type === 'status' || it.type === 'delivery') && /\?/.test([it.title].concat(arr(it.bullets)).join(' '))) v.push('contains a question; questions need their own card so they reach Needs you');
+  return v;
+}
+
+// ---------- rendering ----------
+
+// Running: seen in the last 30 minutes, resting until it is woken (its session is alive and the
+// hub wakes it when there is work), or asleep on purpose until a check that is not overdue yet.
+// Delivered and stopped agents are not running.
+function isRunning(a) {
+  if (a.state === 'stopped') return false;
+  if (Date.now() - ms(a.last_seen) < STALE_MIN * 60000) return true;
+  if (a.state === 'resting' && a.session_id) return true;
+  return a.state !== 'delivered' && !!a.next_check_at && ms(a.next_check_at) + 10 * 60000 > Date.now();
+}
+
+// ---------- one-click start: cloud sessions through the Claude Code connector ----------
+const CC = 'Claude Code Remote';
+let mcp = null;
+let envs = null;
+const starting = {};
+const startErr = {};
+
+// ---------- usage limits ----------
+let triggerOn = false;
+const nudged = {}; // agent -> true after the CEO pressed Nudge
+const hhmm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function isLimited(a) {
+  const l = a && a.limit;
+  return !!(l && !['allowed', 'allowed_warning'].includes(l.status) && l.resets_at && ms(l.resets_at) > Date.now());
+}
+function limitedAgents() { return S.agents.filter((a) => isLimited(a) && a.session_id); }
+function limitHtml(a) {
+  if (isLimited(a)) {
+    const sched = a.resume_at && ms(a.resume_at) > Date.now();
+    return `<p class="limit">Stopped on its usage limit. Resets ${esc(hhmm(a.limit.resets_at))}.${sched ? ` Resumes ${esc(hhmm(a.resume_at))}.` : ''}</p>${
+      !sched && triggerOn ? `<div class="agent-links"><button class="link" data-resume="${esc(a.agent)}">Resume at reset</button></div>` : ''}`;
+  }
+  return a.limit && a.limit.status === 'allowed_warning' ? '<p class="hint">Close to its usage limit</p>' : '';
+}
+function renderLimitBanner() {
+  const el = document.getElementById('limit-banner');
+  const list = limitedAgents();
+  if (!list.length) { el.hidden = true; return; }
+  const open = list.filter((a) => !(a.resume_at && ms(a.resume_at) > Date.now()));
+  const next = list.map((a) => ms(a.limit.resets_at)).sort((x, y) => x - y)[0];
+  el.innerHTML = `${list.length} agent${list.length === 1 ? '' : 's'} stopped on a usage limit. The next reset is at ${esc(hhmm(new Date(next).toISOString()))}. `
+    + (open.length && triggerOn ? `<button type="button" class="btn" id="resume-all">Resume ${open.length === 1 ? 'it' : `all ${open.length}`} at reset</button>` : open.length ? 'Start them again after the reset.' : 'All are scheduled to resume.');
+  el.hidden = false;
+}
+const RESUME_PROMPT = (a) => `Your usage limit has reset. Continue where you stopped: you are agent "${a.agent}" in the Agent Hub at ${HUB_URL}. Read your directives and your current task there, then carry on following the hub rules.`;
+async function scheduleResume(names) {
+  for (const n of names) {
+    const a = S.agents.find((x) => x.agent === n);
+    if (!a || !isLimited(a) || !a.session_id || starting[n]) continue;
+    if (a.resume_at && ms(a.resume_at) > Date.now()) continue; // already scheduled
+    starting[n] = true; delete startErr[n]; render();
+    try {
+      const at = new Date(ms(a.limit.resets_at) + 2 * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+      const r = await mcp.callTool(CC, 'create_trigger', { name: `Resume ${n} (Agent Hub)`, prompt: RESUME_PROMPT(a), persistent_session_id: a.session_id, run_once_at: at, initiation: 'human_request' });
+      const trig = (r.payload && (r.payload.trigger || r.payload)) || {};
+      await db.doc(`agents/${n}`).update({ resume_at: at, resume_trigger: trig.id || null });
+    } catch (e) { startErr[n] = startMessage(e); }
+    delete starting[n]; render();
+  }
+}
+
+// Some organizations do not allow pages to start sessions. Once the page sees that, it stops
+// offering start buttons and offers one start request to paste into a Claude Code session.
+let startBlocked = false;
+try { startBlocked = localStorage.getItem('hub-start-blocked') === '1'; } catch (e) { /* storage blocked */ }
+function markStartBlocked() { startBlocked = true; try { localStorage.setItem('hub-start-blocked', '1'); } catch (e) { /* ignore */ } }
+
+// One message that starts every stopped agent of a project, for a Claude Code session to run.
+function startRequest(project) {
+  const p = S.projects.find((x) => x.name === project) || {};
+  const list = S.agents.filter((a) => a.project === project && !isRunning(a) && a.state !== 'delivered')
+    .sort((x, y) => (roleOf(y.agent) === 'lead') - (roleOf(x.agent) === 'lead'));
+  const src = githubRepo(p.repo);
+  return [`Start the Agent Hub agents of project "${project}". For each agent below, in this order, create a Claude Code cloud session with the create_session tool of the Claude Code Remote connector: permission_mode "auto", title "<agent> (Agent Hub)"${src ? `, source_url "${src}"` : ''}, and the agent's start line as the prompt.`,
+    `After each start, record it in the hub with the ArtifactData tool: action "update", url ${HUB_URL}, collection "agents", doc_id the agent's name, data {"session_id": <id>, "session_url": "https://claude.ai/code/<id>", "started_at": <now>, "state": "started"}. Then reply with one line per agent and stop.`, '',
+    ...list.map((a, i) => `${i + 1}. ${a.agent}\nStart line: ${startLine(a.agent, a.role || roleOf(a.agent), project, p.repo || '')}`)].join('\n');
+}
+function stoppedCount(project) { return S.agents.filter((a) => a.project === project && !isRunning(a) && a.state !== 'delivered').length; }
+
+// Agents write next_check_at when they schedule their next check. One that missed it by more
+// than 10 minutes has most likely been shut down while idle.
+const ASLEEP_MS = 10 * 60000;
+// Started from the hub but never checked in: the session did not take its first instruction.
+function neverCheckedIn(a) { return !!(a.started_at && !a.last_seen && a.state !== 'delivered' && Date.now() - ms(a.started_at) > ASLEEP_MS); }
+function isAsleep(a) { return neverCheckedIn(a) || !!(a.next_check_at && a.state !== 'delivered' && Date.now() - ms(a.next_check_at) > ASLEEP_MS); }
+function nextCheckHtml(a) {
+  if (neverCheckedIn(a)) return `<p class="asleep">Never checked in since it was started at ${esc(hhmm(a.started_at))}. Open its session to see why.</p>`;
+  if (!a.next_check_at || a.state === 'delivered') return '';
+  if (isAsleep(a)) return `<p class="asleep">Asleep: missed its check at ${esc(hhmm(a.next_check_at))}. Open its session and send any message to wake it.</p>`;
+  return ms(a.next_check_at) > Date.now() ? `<p class="hint">Next check ${esc(hhmm(a.next_check_at))}</p>` : '';
+}
+
+function cloudHtml(a, running) {
+  const parts = [];
+  if (a.session_url && /^https:\/\/claude\.ai\/code\//.test(a.session_url)) parts.push(`<a href="${esc(a.session_url)}" target="_blank" rel="noopener">Open session</a>`);
+  if (mcp && !running && !startBlocked) parts.push(starting[a.agent] ? '<span class="hint" role="status">Starting...</span>'
+    : `<button class="link" data-start="${esc(a.agent)}">${a.session_id ? 'Start again' : 'Start in the cloud'}</button>`);
+  const err = startErr[a.agent] ? `<p class="error" role="alert">${esc(startErr[a.agent])}</p>` : '';
+  return limitHtml(a) + nextCheckHtml(a) + (parts.length || err ? `<div class="agent-links">${parts.join(' ')}</div>${err}` : '');
+}
+
+function savedEnv() { try { return localStorage.getItem('hub-env') || ''; } catch (e) { return ''; } }
+
+async function environments() {
+  if (envs) return envs;
+  const r = await mcp.callTool(CC, 'list_environments', { limit: 50 });
+  const list = (r.payload && Array.isArray(r.payload.environments) ? r.payload.environments : []).filter((e) => e && e.state !== 'deleted');
+  envs = list;
+  return envs;
+}
+
+function startMessage(e) {
+  switch (e && e.code) {
+    case 'server_not_connected': case 'selection_required': case 'server_not_found':
+      return 'Claude Code is not connected to your claude.ai account. Open claude.ai/code once, then try again.';
+    case 'needs_reauth': return 'Reconnect Claude Code in claude.ai Settings, Connectors, then try again.';
+    case 'not_in_manifest': return 'Starting agents is turned off for this page. Turn on Claude Code in the page\'s Permissions menu.';
+    case 'approval_required': return 'claude.ai asked for your approval and did not get it. Click again and choose Allow.';
+    case 'blocked_by_policy': markStartBlocked(); return 'Your organization does not allow starting sessions from a page. Use Copy start request on the project card instead.';
+    case 'tool_error': return `Claude Code refused: ${String(e.message || 'no reason given').slice(0, 200)}`;
+    case 'server_unavailable': case 'upstream_error': case 'cancelled':
+      return 'No answer from Claude Code. The session may have started anyway: check claude.ai/code before you try again.';
+    default: return `Could not start (${(e && e.code) || 'error'}). Paste the start line instead.`;
+  }
+}
+
+function githubRepo(repo) {
+  const m = String(repo || '').trim().match(/^(?:https:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/);
+  return m ? `https://github.com/${m[1]}/${m[2].replace(/\.git$/, '')}` : '';
+}
+
+// Brief helper: five short questions become a brief the lead can plan from.
+function writeBrief() {
+  const v = (id) => document.getElementById(id).value.trim();
+  const what = v('b-what'); const who = v('b-who'); const out = v('b-out'); const deadline = v('b-deadline'); const where = v('b-where');
+  const must = v('b-must').split('\n').map((x) => x.replace(/^[-*\s]+/, '').trim()).filter(Boolean);
+  const missing = [!what && 'what it is', !who && 'who uses it', !must.length && 'must-haves', !out && 'what is out of scope', !deadline && 'the deadline'].filter(Boolean);
+  const lines = [];
+  if (what) lines.push(what, '');
+  if (who) lines.push(`Who: ${who}`);
+  if (must.length) lines.push('Must have:', ...must.map((x) => `- ${x}`));
+  if (out) lines.push(`Out of scope for now: ${out}`);
+  if (deadline) lines.push(`Deadline: ${deadline}`);
+  if (where) lines.push(`Runs on: ${where}`);
+  const size = document.getElementById('f-size').value;
+  if (size) lines.push(`Size: ${{ quick: 'quick fix', feature: 'feature', product: 'new product' }[size] || size}`);
+  const kind = document.getElementById('f-kind').value;
+  if (kind && kind !== 'other') lines.push(`Type: ${KIND_LABEL[kind]} (the lead uses the ${KIND_LABEL[kind]} starter checklist)`);
+  const brief = document.getElementById('f-brief');
+  if (lines.length) brief.value = lines.join('\n').trim();
+  document.getElementById('b-msg').textContent = missing.length
+    ? `Brief written. Still missing: ${missing.join(', ')}. The lead will ask about these.`
+    : 'Brief written. Check it below, then create the project.';
+}
+
+async function startAgent(agent) {
+  const a = S.agents.find((x) => x.agent === agent);
+  if (!a || !mcp || starting[agent]) return;
+  const p = S.projects.find((x) => x.name === a.project) || {};
+  starting[agent] = true; delete startErr[agent]; render();
+  try {
+    const list = await environments();
+    const env = list.find((e) => e.environment_id === savedEnv()) || list[0];
+    const role = a.role || roleOf(agent);
+    const input = { prompt: startLine(agent, role, a.project || '', p.repo || ''), title: `${agent} (Agent Hub)`, permission_mode: 'auto', tags: ['agent-hub', `agent-hub:${a.project || ''}`] };
+    if (env) input.environment_id = env.environment_id;
+    const src = githubRepo(p.repo);
+    if (src) input.source_url = src;
+    const r = await mcp.callTool(CC, 'create_session', input);
+    const pl = r.payload || {};
+    const id = (pl.ccr && pl.ccr.id) || pl.id || pl.session_id;
+    if (!id) throw { code: 'tool_error', message: 'it did not return a session' };
+    const rec = { session_id: id, session_url: `https://claude.ai/code/${id}`, started_at: new Date().toISOString(), state: 'started', fresh_next: false };
+    if (a.session_id && a.session_id !== id) rec.previous_session_id = a.session_id;
+    try { await db.doc(`agents/${agent}`).update(rec); } catch (x) { await db.doc(`agents/${agent}`).set(Object.assign({ agent, project: a.project || '', role }, rec)); }
+  } catch (e) {
+    startErr[agent] = startMessage(e);
+  }
+  delete starting[agent];
+  render();
+}
+
+async function startProject(project) {
+  const names = S.agents.filter((a) => a.project === project && !isRunning(a) && !a.session_id).map((a) => a.agent);
+  // The lead first: it writes the plan the others wait for.
+  names.sort((x, y) => (roleOf(y) === 'lead') - (roleOf(x) === 'lead'));
+  for (const n of names) { await startAgent(n); if (startErr[n]) break; }
+}
+
+async function fillEnvPicker() {
+  const sel = document.getElementById('env-pick');
+  if (!sel || !mcp) return;
+  try {
+    const list = await environments();
+    const cur = savedEnv();
+    sel.innerHTML = list.map((e) => `<option value="${esc(e.environment_id)}"${e.environment_id === cur ? ' selected' : ''}>${esc(e.name || e.environment_id)}</option>`).join('');
+    sel.closest('label').hidden = list.length < 2;
+  } catch (e) { const l = sel.closest('label'); if (l) l.hidden = true; }
+}
+
+// One plain-words state per agent, for the problems view.
+function agentState(a, waitingOnYou) {
+  if (a.state === 'stopped') return { key: 'stopped', label: 'Stopped' };
+  if (a.state === 'delivered' && !(Date.now() - ms(a.last_seen) < STALE_MIN * 60000)) return { key: 'done', label: 'Done' };
+  if (neverCheckedIn(a)) return { key: 'stalled', label: 'Never started' };
+  if (isAsleep(a)) return { key: 'stalled', label: 'Stalled' };
+  if (isLimited(a)) return { key: 'stalled', label: 'Usage limit' };
+  if (waitingOnYou) return { key: 'you', label: 'Waiting on you' };
+  if (!a.last_seen && !a.started_at) return { key: 'idle', label: 'Not started' };
+  if (Date.now() - ms(a.last_seen) < STALE_MIN * 60000) return { key: 'working', label: 'Working' };
+  if (a.next_check_at && ms(a.next_check_at) > Date.now()) return { key: 'resting', label: `Resting until ${hhmm(a.next_check_at)}` };
+  if (a.state === 'resting') return { key: 'resting', label: a.fresh_next ? 'Resting (fresh session on next wake)' : 'Resting until there is work' };
+  return { key: 'idle', label: 'Idle' };
+}
+
+function renderAgents() {
+  const el = document.getElementById('agents');
+  document.getElementById('agents-count').textContent = S.agents.length ? `${S.agents.filter(isRunning).length} of ${S.agents.length} running` : '';
+  if (!S.agents.length) return;
+  const openBy = new Set(S.items.filter((i) => i.needs_me && i.status === 'open').map((i) => i.agent));
+  // Summary line: problems first, so a stalled agent is visible at a glance.
+  const counts = {};
+  for (const a of S.agents) { const k = agentState(a, openBy.has(a.agent)).key; counts[k] = (counts[k] || 0) + 1; }
+  const order = [['stalled', 'stalled'], ['you', 'waiting on you'], ['working', 'working'], ['resting', 'resting'], ['idle', 'idle'], ['stopped', 'stopped'], ['done', 'done']];
+  const summary = order.filter(([k]) => counts[k]).map(([k, l]) => `<span class="st st-${k}">${counts[k]} ${l}</span>`).join('');
+  const sumEl = document.getElementById('agents-summary');
+  if (sumEl) sumEl.innerHTML = summary;
+  el.innerHTML = S.agents.slice().sort((a, b) => String(a.agent).localeCompare(String(b.agent))).map((a) => {
+    const running = isRunning(a);
+    const waiting = openBy.has(a.agent);
+    const when = running ? ago(a.last_seen) : ms(a.last_seen) ? `idle, ${ago(a.last_seen)}` : 'not started';
+    const sub = `${esc(a.project || '')}${a.role ? ` · ${esc(a.role)}` : ''}${a.current_task ? ` · ${esc(a.current_task)}` : ''}`;
+    const pending = S.unread.filter((x) => x.agent === a.agent).length;
+    const third = waiting ? ''
+      : pending ? `<p>${pending} answer${pending === 1 ? '' : 's'} not picked up yet</p>`
+      : a.state === 'delivered' && !running ? '<p>Delivered</p>'
+      : a.last_status_title ? `<p title="${esc(a.last_status_title)}">${esc(a.last_status_title)}</p>` : '';
+    const open = Object.prototype.hasOwnProperty.call(msgDrafts, a.agent);
+    const st = agentState(a, waiting);
+    const nudge = st.key === 'stalled' && !isLimited(a) && a.session_id && triggerOn && mcp
+      ? `<div class="agent-links">${nudged[a.agent] ? '<span class="hint" role="status">Nudged</span>' : `<button class="link" data-nudge="${esc(a.agent)}">Nudge</button>`}</div>` : '';
+    return `<div class="agent st-row-${st.key}">
+      <div class="agent-top"><span class="dot${waiting ? ' waiting' : running ? ' running' : ''}" aria-hidden="true"></span>
+        <button class="agent-name" data-filter-agent="${esc(a.agent)}" title="Show only this agent">${esc(a.agent)}</button>
+        <span class="agent-when">${when}</span></div>
+      <p><span class="st st-${st.key}">${esc(st.label)}</span> ${sub}</p>${third}
+      ${nudge}
+      ${cloudHtml(a, running)}
+      ${open ? `<div class="row"><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="Message to ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`
+        : `<div><button class="link" data-msg-open="${esc(a.agent)}">Message</button></div>`}
+    </div>`;
+  }).join('');
+}
+
+const SKILLS = ['none', 'basic', 'average', 'advanced', 'expert'];
+const DEVICES = ['phone', 'tablet', 'desktop'];
+
+function profilesHtml(p) {
+  const list = S.personas.filter((x) => x.project === p.name).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const d = pfDrafts[p.name] || {};
+  const id = (f) => `pf-${p.name}-${f}`;
+  const sel = (f, opts, cur) => `<select id="${esc(id(f))}" data-pf="${esc(p.name)}" data-field="${f}">${opts.map((o) => `<option${o === cur ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
+  return `<details id="pers-${esc(p.name)}" data-keep${openDetails.has(`pers-${p.name}`) ? ' open' : ''}><summary>Customer profiles (${list.length})</summary>
+    <div class="cards">
+      ${list.length ? `<ul class="plist">${list.map((x) => `<li><span>${esc(x.name)}, ${esc(x.age)}, IT ${esc(x.it_skill)}, ${esc(x.device)}${x.needs ? ` · ${esc(x.needs)}` : ''}</span>
+        <span><button type="button" class="link" data-run-test="${esc(p.name)}" data-persona="${esc(x.name)}">Run user test</button> · <button type="button" class="link" data-del-persona="${esc(x.id)}">${isArmed(`p:${x.id}`) ? 'Click again to remove' : 'Remove'}</button></span></li>`).join('')}</ul>
+        <div><button type="button" class="btn" data-run-test="${esc(p.name)}" data-persona="">Test with all profiles</button></div>` : '<p class="hint">Add the kinds of customers who will use this app. A usertest agent then uses the app as each of them and reports bugs and confusing spots.</p>'}
+      <div class="pf">
+        <input type="text" id="${esc(id('name'))}" data-pf="${esc(p.name)}" data-field="name" placeholder="Name, e.g. Maria" value="${esc(d.name || '')}" maxlength="40">
+        <input type="text" id="${esc(id('age'))}" data-pf="${esc(p.name)}" data-field="age" placeholder="Age" value="${esc(d.age || '')}" maxlength="3" inputmode="numeric">
+        <label>IT skill ${sel('it_skill', SKILLS, d.it_skill || 'average')}</label>
+        <label>Device ${sel('device', DEVICES, d.device || 'phone')}</label>
+        <input type="text" id="${esc(id('goals'))}" data-pf="${esc(p.name)}" data-field="goals" placeholder="Goals, e.g. book a yoga class for Tuesday" value="${esc(d.goals || '')}" maxlength="200">
+        <input type="text" id="${esc(id('needs'))}" data-pf="${esc(p.name)}" data-field="needs" placeholder="Needs, e.g. poor eyesight, impatient, Spanish" value="${esc(d.needs || '')}" maxlength="200">
+        <button type="button" class="btn" data-add-persona="${esc(p.name)}">Add profile</button>
+      </div>
+    </div>
+  </details>`;
+}
+
+function projectMsg(project, text) {
+  const el = document.getElementById(`pmsg-${project}`);
+  if (el) { el.textContent = text; el.hidden = false; }
+}
+
+// Sends a directive to the project's agent with the given role, falling back to the lead.
+async function directProject(project, role, text) {
+  const pr = S.projects.find((x) => x.name === project) || {};
+  const agents = S.agents.filter((a) => a.project === project);
+  const target = (agents.find((a) => a.role === role) || {}).agent || pr.lead || (agents.find((a) => a.role === 'lead') || {}).agent;
+  if (!target) throw new Error('This project has no lead agent yet.');
+  await db.collection('directives').add({ to: target, project, from: 'ceo', via: 'page', text, timestamp: new Date().toISOString(), read: false });
+  wakeAgent(target);
+  return target;
+}
+
+// GitHub status an agent recorded on a task or card: pull request, CI result, preview link.
+const CI_LABEL = { pass: 'CI passed', fail: 'CI failed', pending: 'CI running' };
+function githubHtml(x) {
+  const pr = x && x.pr && typeof x.pr === 'object' ? x.pr : null;
+  const prUrl = pr ? safeUrl(pr.url) : '';
+  const prev = x ? safeUrl(x.preview_url) : '';
+  if (!prUrl && !prev) return '';
+  const parts = [];
+  if (prUrl) parts.push(`<a href="${esc(prUrl)}" target="_blank" rel="noopener">PR${pr.number ? ` #${esc(pr.number)}` : ''}</a>`);
+  if (prUrl && CI_LABEL[pr.ci]) parts.push(`<span class="ci ${esc(pr.ci)}" title="${pr.checked_at ? `checked ${esc(ago(pr.checked_at))}` : ''}">${CI_LABEL[pr.ci]}</span>`);
+  if (prev) parts.push(`<a href="${esc(prev)}" target="_blank" rel="noopener">Preview</a>`);
+  return `<span class="gh">${parts.join('')}</span>`;
+}
+
+function checksText(t) {
+  const req = arr(t.checks_required);
+  if (!req.length || t.status === 'backlog' || t.status === 'ready-for-dev') return '';
+  const c = t.checks || {};
+  return ' · ' + req.map((k) => `${esc(k)} ${c[k] ? (c[k].result === 'pass' ? 'passed' : 'failed') : 'pending'}`).join(', ');
+}
+
+// Short, computed summary of the last 24 hours per project, most important project first. No agent, no cost.
+function renderDigest() {
+  const since = Date.now() - 24 * 3600e3;
+  const lines = S.projects.slice().sort((a, b) => PRIO_RANK[a.priority || 'P2'] - PRIO_RANK[b.priority || 'P2'] || String(a.name).localeCompare(String(b.name))).map((p) => {
+    const tasks = S.tasks.filter((t) => t.project === p.name);
+    const its = S.items.filter((i) => i.project === p.name);
+    const done = tasks.filter((t) => t.status === 'done' && ms(t.updated_at || t.done_at) > since).length;
+    const delivered = its.filter((i) => i.type === 'delivery' && ms(i.timestamp) > since).length;
+    const needs = its.filter((i) => i.needs_me && i.status === 'open').length;
+    const failed = tasks.filter((t) => t.status === 'in-progress' && Object.values(t.checks || {}).some((c) => c && c.result === 'fail')).length;
+    const stalled = tasks.filter((t) => t.status === 'in-progress' && (S.agents.find((a) => a.agent === t.owner) || {}).last_seen && Date.now() - ms((S.agents.find((a) => a.agent === t.owner) || {}).last_seen) > 2 * 3600e3).length;
+    const flags = its.filter((i) => i.type === 'audit' && i.priority === 'high' && i.status === 'info').length;
+    const parts = [];
+    if (done) parts.push(`${done} task${done === 1 ? '' : 's'} done`);
+    if (delivered) parts.push(`${delivered} delivered`);
+    if (failed) parts.push(`${failed} sent back by checks`);
+    if (stalled) parts.push(`${stalled} stalled`);
+    if (flags) parts.push(`${flags} lead flag${flags === 1 ? '' : 's'}`);
+    if (needs) parts.push(`<b>${needs} need${needs === 1 ? 's' : ''} you</b>`);
+    if (!parts.length) return null;
+    return `<li><b>${esc(p.name)}</b> (${esc(p.priority || 'P2')}): ${parts.join(', ')}</li>`;
+  }).filter(Boolean).slice(0, 6);
+  document.getElementById('digest-block').hidden = !lines.length;
+  document.getElementById('digest').innerHTML = lines.join('');
+}
+
+// ---------- cost per project ----------
+// Costs come from the Claude Code sessions the hub started (get_session). The page stores them on
+// the agents and projects docs, so the lead can enforce the budget while this page is closed.
+const budgetDrafts = {};
+const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toFixed(2)}`;
+
+function projectSpent(p) {
+  return S.agents.filter((a) => a.project === p.name).reduce((t, a) => t + (Number(a.cost_usd) || 0), 0);
+}
+
+function costHtml(p) {
+  const spent = projectSpent(p);
+  const budget = Number(p.budget_usd) || 0;
+  const pct = budget ? Math.min(100, (spent / budget) * 100) : 0;
+  const state = budget && spent >= budget ? 'over' : budget && spent >= 0.8 * budget ? 'near' : '';
+  const draft = Object.prototype.hasOwnProperty.call(budgetDrafts, p.name) ? budgetDrafts[p.name] : (budget || '');
+  return `<div class="cost${state ? ` ${state}` : ''}">
+    <p><strong>${money(spent)}</strong> spent${budget ? ` of ${money(budget)} budget` : ''}${state === 'over' ? ' <span class="chip hot">Budget reached</span>' : state === 'near' ? ' <span class="chip soft">80% of budget</span>' : ''}</p>
+    ${budget ? `<div class="bar" role="img" aria-label="${Math.round(pct)}% of budget used"><span style="width:${pct}%"></span></div>` : ''}
+    <label class="budget" for="budget-${esc(p.name)}">Budget in $ <input type="number" min="0" step="5" inputmode="decimal" id="budget-${esc(p.name)}" data-budget="${esc(p.name)}" value="${esc(draft)}" placeholder="none"></label>
+  </div>`;
+}
+
+let costsOn = false;
+let costsRun = false;
+let costsBusy = false;
+async function refreshCosts() {
+  if (!costsOn || !db || costsBusy) return;
+  if (!S.agents.length) return; // the agents snapshot calls this again once it arrives
+  costsBusy = true; costsRun = true;
+  for (const a of S.agents.filter((x) => x.session_id)) {
+    try {
+      const r = await mcp.callTool(CC, 'get_session', { session_id: a.session_id }, { cache: false });
+      const pl = r.payload || {};
+      const sess = pl.ccr || pl;
+      const meta = (sess && sess.external_metadata) || {};
+      const upd = {};
+      const usd = Number(meta.usage && meta.usage.cost_usd);
+      if (Number.isFinite(usd) && Math.round(usd * 100) / 100 !== Number(a.cost_usd)) { upd.cost_usd = Math.round(usd * 100) / 100; upd.cost_at = new Date().toISOString(); }
+      // Subscription limit as the session reports it: status, window and when it resets.
+      const rl = meta.rate_limit_info;
+      const lim = rl && rl.status ? { status: String(rl.status), type: String(rl.rateLimitType || ''), resets_at: Number(rl.resetsAt) ? new Date(Number(rl.resetsAt) * 1000).toISOString() : null } : null;
+      if (JSON.stringify(lim) !== JSON.stringify(a.limit || null)) upd.limit = lim;
+      if (Object.keys(upd).length) await db.doc(`agents/${a.agent}`).update(upd);
+    } catch (e) { /* keep the last known cost */ }
+  }
+  for (const p of S.projects) {
+    const spent = Math.round(projectSpent(p) * 100) / 100;
+    if (spent !== Number(p.spent_usd || 0)) { try { await db.doc(`projects/${p.name}`).update({ spent_usd: spent, spent_at: new Date().toISOString() }); } catch (e) { /* next refresh */ } }
+  }
+  costsBusy = false;
+}
+
+// One line per project: what is happening right now.
+function statusLine(p, tasks) {
+  const ag = S.agents.filter((a) => a.project === p.name);
+  const running = ag.filter(isRunning).length;
+  const parts = [`${running} of ${ag.length} agent${ag.length === 1 ? '' : 's'} running`];
+  const asleep = ag.filter(isAsleep).length;
+  if (asleep) parts.push(`<strong>${asleep} asleep</strong>`);
+  const doing = tasks.filter((t) => t.status === 'in-progress');
+  if (doing.length) parts.push(`${doing.map((t) => esc(t.id)).join(', ')} in progress`);
+  const review = tasks.filter((t) => t.status === 'review').length;
+  if (review) parts.push(`${review} in review`);
+  const done = tasks.filter((t) => t.status === 'done').length;
+  if (tasks.length) parts.push(`${done} of ${tasks.length} done`);
+  else if ((p.phase || 'planning') === 'planning') parts.push('plan being written');
+  const need = S.items.filter((i) => i.project === p.name && i.needs_me && i.status === 'open' && !isSnoozed(i)).length;
+  parts.push(need ? `<strong>${need} need${need === 1 ? 's' : ''} you</strong>` : 'nothing needs you');
+  const last = ag.map((a) => ms(a.last_seen)).sort((x, y) => y - x)[0];
+  if (last) parts.push(`last activity ${esc(ago(new Date(last).toISOString()))}`);
+  return parts.join(' · ');
+}
+
+function renderProjects() {
+  document.getElementById('projects-block').hidden = !S.projects.length;
+  const order = ['done', 'review', 'in-progress', 'ready-for-dev', 'backlog'];
+  const label = { done: 'done', review: 'in review', 'in-progress': 'in progress', 'ready-for-dev': 'ready', backlog: 'backlog' };
+  document.getElementById('projects').innerHTML = S.projects.slice().sort((a, b) => PRIO_RANK[a.priority || 'P2'] - PRIO_RANK[b.priority || 'P2'] || String(a.name).localeCompare(String(b.name))).map((p) => {
+    const tasks = S.tasks.filter((t) => t.project === p.name).sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+    const n = Object.fromEntries(order.map((st) => [st, tasks.filter((t) => t.status === st).length]));
+    const ideas = S.items.filter((i) => i.type === 'idea' && i.project === p.name && ['parked', 'kept'].includes(i.status)).length;
+    const seg = tasks.length ? order.filter((st) => n[st]).map((st) => `<span class="${st}" style="width:${(n[st] / tasks.length) * 100}%"></span>`).join('') : '';
+    return `<div class="project">
+      <div class="project-top"><h3>${esc(p.name)}</h3><span class="chip${p.phase === 'building' ? ' soft' : ''}">${esc(p.phase || 'planning')}</span></div>
+      <p class="pstatus">${statusLine(p, tasks)}</p>
+      ${stoppedCount(p.name) && (startBlocked || !mcp) ? `<div class="start-row"><button type="button" class="btn" data-copy-start="${esc(p.name)}">Copy start request</button><span class="hint">${stoppedCount(p.name)} agent${stoppedCount(p.name) === 1 ? '' : 's'} not running. Paste it into a Claude Code session to start ${stoppedCount(p.name) === 1 ? 'it' : 'them'}.</span></div>` : ''}
+      <label class="prio" for="prio-${esc(p.name)}">Priority <select id="prio-${esc(p.name)}" data-prio="${esc(p.name)}">${['P1', 'P2', 'P3'].map((v) => `<option${(p.priority || 'P2') === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      ${costHtml(p)}
+      <label class="auto" for="auto-${esc(p.name)}"><input type="checkbox" id="auto-${esc(p.name)}" data-auto="${esc(p.name)}"${p.auto_release === false ? '' : ' checked'}> Deploy previews automatically (production only on Ship it)</label>
+      ${p.goal ? `<p>${esc(p.goal)}</p>` : ''}
+      ${p.kind && p.kind !== 'other' || p.live_url ? `<p class="hint">${p.kind && KIND_LABEL[p.kind] ? esc(KIND_LABEL[p.kind]) : ''}${p.kind && p.kind !== 'other' && p.live_url ? ' · ' : ''}${p.live_url ? `live at <a href="${esc(/^https?:/.test(p.live_url) ? p.live_url : `https://${p.live_url}`)}" target="_blank" rel="noopener">${esc(host(p.live_url))}</a>${p.live_check && p.live_check.ok ? ' (checked)' : ''}` : ''}</p>` : ''}
+      <div class="seg" role="img" aria-label="${n.done} of ${tasks.length} tasks done">${seg}</div>
+      <div class="legend">${tasks.length ? order.filter((st) => n[st]).map((st) => `<span><i class="${st}"></i>${n[st]} ${label[st]}</span>`).join('') : `<span>${p.phase === 'planning' ? 'The lead is writing the plan' : 'No tasks yet'}</span>`}${ideas ? `<span>${ideas} idea${ideas === 1 ? '' : 's'} parked</span>` : ''}</div>
+      <details id="plan-${esc(p.name)}" data-keep${openDetails.has(`plan-${p.name}`) ? ' open' : ''}><summary>Plan and tasks</summary>
+        <div class="cards">
+          <p><strong>In scope:</strong> ${arr(p.scope).map(esc).join('; ') || 'not set yet'}</p>
+          ${arr(p.never).length ? `<p><strong>Never:</strong> ${arr(p.never).map(esc).join('; ')}</p>` : ''}
+          <ul class="tasks">${tasks.map((t) => `<li><span class="tid">${esc(t.id)}</span><span>${esc(t.title)}</span><span class="tstatus ${esc(t.status)}">${esc(label[t.status] || t.status)}${t.owner ? ` · ${esc(t.owner)}` : ''}${t.pending_owner ? ` → ${esc(t.pending_owner)}` : ''}${checksText(t)}</span>${githubHtml(t)}</li>`).join('')}</ul>
+        </div>
+      </details>
+      ${profilesHtml(p)}
+      <div class="team-actions">
+        <button type="button" class="btn" data-team="plan" data-project="${esc(p.name)}" title="The lead runs a round table with product, architecture, design and security viewpoints, then posts the plan with the options weighed">Planning session</button>
+        <button type="button" class="btn" data-team="review" data-project="${esc(p.name)}" title="Product, design, security and QA viewpoints review the latest delivery, design or preview and post one combined verdict">Team review</button>
+        <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you 5 to 8 sharp questions, then rewrites the brief">Sharpen my brief</button>
+        <button type="button" class="btn" data-run-audit="${esc(p.name)}">Run code audit</button>
+      </div>
+      <p class="hint" id="pmsg-${esc(p.name)}" hidden></p>
+    </div>`;
+  }).join('');
+}
+
+function renderFilters() {
+  const agents = [...new Set(S.items.map((i) => i.agent).concat(S.agents.map((a) => a.agent)))].filter(Boolean).sort();
+  const projects = [...new Set(S.items.map((i) => i.project).concat(S.projects.map((p) => p.name)))].filter(Boolean).sort();
+  let changed = false;
+  if (filters.agent && !agents.includes(filters.agent)) { filters.agent = ''; changed = true; }
+  if (filters.project && !projects.includes(filters.project)) { filters.project = ''; changed = true; }
+  if (changed) saveFilters();
+  const opt = (id, values, label, cur) => {
+    document.getElementById(id).innerHTML = `<option value="">All ${label}</option>` + values.map((v) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(TYPE_LABEL[v] || v)}</option>`).join('');
+  };
+  opt('flt-agent', agents, 'agents', filters.agent);
+  opt('flt-project', projects, 'projects', filters.project);
+  opt('flt-type', Object.keys(TYPE_LABEL), 'types', filters.type);
+}
+
+
+// ---------- progress card: one plain-words timeline per active project ----------
+const CHECK_MARK = { pass: 'passed', fail: 'failed' };
+function progressHtml(p) {
+  const tasks = S.tasks.filter((t) => t.project === p.name).sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+  const items = S.items.filter((i) => i.project === p.name);
+  const ag = S.agents.filter((a) => a.project === p.name);
+  const byName = Object.fromEntries(ag.map((a) => [a.agent, a]));
+  const steps = [];
+  const plan = items.filter((i) => /^plan\b/i.test(i.title || '') && ['approval', 'question'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const phase = p.phase || 'planning';
+  if (phase !== 'planning' || (plan && plan.answer && plan.answer.decision === 'approve')) {
+    steps.push({ state: 'done', text: `Plan approved${plan && plan.answer ? ` (${hhmm(plan.answer.at)})` : ''}` });
+  } else if (plan && plan.status === 'open') {
+    steps.push({ state: 'you', text: 'Plan waiting for you in Needs you' });
+  } else {
+    const lead = byName[p.lead] || ag.find((a) => roleOf(a.agent) === 'lead');
+    steps.push({ state: 'now', text: `Plan: the lead is writing it${lead && lead.doing ? ` (${lead.doing})` : ''}` });
+  }
+  const newApp = p.kind && p.kind !== 'other';
+  const gate = (re) => items.filter((i) => re.test(i.title || '') && ['approval', 'question'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const gateStep = (g, label, todo) => {
+    const d = g && g.answer && g.answer.decision;
+    if (d === 'approve' || d === 'auto' || (g && g.status === 'auto_resolved')) return { state: 'done', text: `${label} approved` };
+    if (g && g.status === 'open') return { state: 'you', text: `${label} waiting for you in Needs you` };
+    if (g) return { state: 'now', text: `${label}: being reworked after your ${DECISION_LABEL[d] ? DECISION_LABEL[d].toLowerCase() : 'answer'}` };
+    return newApp ? { state: 'todo', text: todo } : null;
+  };
+  const design = gateStep(gate(/^design\b/i), 'Design', 'Design for you to approve');
+  if (design) steps.push(design);
+  for (const t of tasks) {
+    const title = `${t.id} ${t.title || ''}`.trim();
+    if (t.status === 'done') { steps.push({ state: 'done', text: `${title}: done` }); continue; }
+    if (t.status === 'review') {
+      const c = t.checks || {};
+      const list = arr(t.checks_required).map((k) => `${k} ${c[k] ? CHECK_MARK[c[k].result] || c[k].result : 'running'}`).join(' · ');
+      steps.push({ state: 'now', text: `${title}: in checks (${list})` });
+      continue;
+    }
+    if (t.status === 'in-progress') {
+      const o = byName[t.owner] || {};
+      const doing = o.doing || o.last_status_title || 'building';
+      steps.push({ state: 'now', text: `${title}: ${doing}`, sub: `${t.owner || 'builder'} · started ${ago(t.updated_at)}${o.last_seen ? ` · last update ${ago(o.last_seen)}` : ''}${t.review_loops ? ` · round ${t.review_loops + 1} after failed checks` : ''}` });
+      continue;
+    }
+    const waits = arr(t.depends_on).filter((d) => { const dt = tasks.find((x) => x.id === d); return dt && dt.status !== 'done'; });
+    steps.push({ state: 'todo', text: `${title}${waits.length ? ` (after ${waits.join(', ')})` : ''}` });
+  }
+  const preview = gateStep(gate(/^preview\b|\bfirst preview\b/i), 'First preview', 'First preview link for you to try');
+  if (preview) steps.push(preview);
+  const delivery = items.filter((i) => i.type === 'delivery').sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const ship = p.live_url ? ' and press Ship it' : '';
+  if (delivery) steps.push({ state: delivery.status === 'open' ? 'you' : 'done', text: delivery.status === 'open' ? `Delivery ready for you to review${ship}` : 'Delivered' });
+  else steps.push({ state: 'todo', text: `Delivery for you to review${ship}` });
+  if (p.live_url) {
+    const lc = p.live_check || {};
+    const shipping = delivery && delivery.answer && delivery.answer.decision === 'ship' && !lc.ok;
+    steps.push(lc.ok ? { state: 'done', text: `Live on ${host(p.live_url)}`, sub: lc.at ? `checked ${ago(lc.at)}` : '' }
+      : shipping ? { state: 'now', text: `Shipping to ${host(p.live_url)}` }
+      : { state: 'todo', text: `Live on ${host(p.live_url)}` });
+  }
+  const current = steps.findIndex((s) => s.state !== 'done');
+  const stepNo = current === -1 ? steps.length : current + 1;
+  const running = ag.filter(isRunning).length;
+  const asleep = ag.filter(isAsleep).length;
+  const limited = ag.filter(isLimited).length;
+  const need = items.filter((i) => i.needs_me && i.status === 'open' && !isSnoozed(i)).length;
+  const icon = { done: '✓', now: '●', you: '!', todo: '○' };
+  const foot = [`${running} of ${ag.length} agents working`];
+  if (asleep) foot.push(`<strong>${asleep} asleep</strong>`);
+  if (limited) foot.push(`<strong>${limited} stopped on a usage limit</strong>`);
+  foot.push(need ? `<strong>${need} need${need === 1 ? 's' : ''} you</strong>` : 'nothing needs you');
+  return `<article class="card progress">
+    <div class="progress-top"><h3>${esc(p.name)}</h3><span class="count">${current === -1 ? 'Complete' : `Step ${stepNo} of ${steps.length}`}</span></div>
+    <ol class="steps-list">${steps.map((s) => `<li class="${s.state}"><span class="ico" aria-hidden="true">${icon[s.state]}</span><span><span class="sr">${{ done: 'Done: ', now: 'In progress: ', you: 'Needs you: ', todo: 'To do: ' }[s.state]}</span>${esc(s.text)}${s.sub ? `<br><span class="hint">${esc(s.sub)}</span>` : ''}</span></li>`).join('')}</ol>
+    <p class="pstatus">${foot.join(' · ')}</p>
+  </article>`;
+}
+
+function renderProgress() {
+  const list = S.projects.filter((p) => p.phase !== 'complete' || (p.live_url && !(p.live_check && p.live_check.ok))).sort((a, b) => PRIO_RANK[a.priority || 'P2'] - PRIO_RANK[b.priority || 'P2']);
+  document.getElementById('progress-block').hidden = !list.length;
+  document.getElementById('progress').innerHTML = list.map(progressHtml).join('');
+}
+function bulletsHtml(it) {
+  const b = arr(it.bullets);
+  if (!b.length) return '';
+  const recs = arr(it.recommendations);
+  const strip = (x) => String(x).replace(/^\s*\d+[.)]\s*/, '');
+  if (recs.length > 1 && recs.length === b.length) {
+    return `<ol>${b.map((x, i) => `<li>${esc(strip(x))}<span class="rec-n">Recommended: ${esc(recs[i])}</span></li>`).join('')}</ol>`;
+  }
+  return b.every((x) => /^\s*\d+[.)]\s/.test(x)) ? `<ol>${b.map((x) => `<li>${esc(strip(x))}</li>`).join('')}</ol>` : `<ul>${b.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+}
+
+function safeUrl(u) {
+  const s = String(u || '');
+  if (/^(https?:\/\/|\/_blob\/)/.test(s)) return s;
+  // Only the demo page embeds its sample screenshots; the live hub never accepts data URLs.
+  return window.HUB_DEMO && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : '';
+}
+
+function attachmentsHtml(it) {
+  const out = [];
+  for (const a of arr(it.attachments)) {
+    const url = safeUrl(typeof a === 'string' ? a : a.url);
+    const name = (typeof a === 'object' && a.name) || url.split('/').pop();
+    const isImg = (typeof a === 'object' && a.kind === 'image') || /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(url) || url.startsWith('/_blob/');
+    if (!url) continue;
+    out.push(isImg ? `<a class="shot" href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(name)}" loading="lazy"></a>`
+      : `<p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(name)}</a></p>`);
+  }
+  const colors = arr(it.colors).filter((c) => c && /^#?[0-9a-f]{3,8}$/i.test(String(c.hex || '')));
+  if (colors.length) {
+    out.push(`<div class="tablewrap"><table class="colors"><thead><tr><th></th><th>Name</th><th>Hex</th><th>Use</th></tr></thead><tbody>${colors.map((c) => {
+      const hex = String(c.hex).startsWith('#') ? c.hex : `#${c.hex}`;
+      return `<tr><td><span class="swatch" style="background:${esc(hex)}"></span></td><td>${esc(c.name || '')}</td><td class="hex">${esc(hex)}</td><td>${esc(c.usage || c.use || '')}</td></tr>`;
+    }).join('')}</tbody></table></div>`);
+  }
+  return out.join('');
+}
+
+// Proof of work: what a delivery shows before the CEO ships it. Each line is checked by the page.
+function proofHtml(it) {
+  const ver = arr(it.verification);
+  const tasks = S.tasks.filter((t) => t.project === it.project);
+  const passed = tasks.filter((t) => t.status === 'done' && arr(t.checks_required).every((k) => (t.checks || {})[k] && t.checks[k].result === 'pass'));
+  const shots = arr(it.attachments).filter((a) => a && a.kind === 'image');
+  const preview = it.preview_url || (it.pr && it.pr.url) || arr(it.links)[0];
+  const rows = [
+    [ver.some((v) => /test|e2e|playwright|vitest|jest/i.test(v)), 'Tests ran', ver.find((v) => /test|e2e|playwright|vitest|jest/i.test(v))],
+    [tasks.length > 0 && passed.length === tasks.length, 'Every task passed its checks', tasks.length ? `${passed.length} of ${tasks.length} tasks` : 'no tasks recorded'],
+    [ver.some((v) => /security|sweep|audit/i.test(v)), 'Security sweep', ver.find((v) => /security|sweep|audit/i.test(v))],
+    [!!preview, 'Something to click through', preview ? host(preview) : ''],
+    [shots.length > 0, 'Screenshots', shots.length ? `${shots.length} attached` : ''],
+  ];
+  const missing = rows.filter((r) => !r[0]).map((r) => r[1].toLowerCase());
+  return `<div class="proof"><p class="proof-title">Proof of work${missing.length ? ` <span class="chip soft">missing: ${esc(missing.join(', '))}</span>` : ' <span class="chip ok">complete</span>'}</p>
+    <ul>${rows.map(([ok, label, detail]) => `<li class="${ok ? 'yes' : 'no'}"><span class="mark" aria-hidden="true">${ok ? '✓' : '–'}</span><span>${esc(label)}${detail ? `<span class="hint"> · ${esc(detail)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
+}
+
+function cardHtml(it, opts) {
+  opts = opts || {};
+  const meta = [TYPE_LABEL[it.type] || it.type, it.agent, it.project, ago(it.timestamp)];
+  if (it.type === 'handover' && it.to_agent) meta.splice(2, 0, `to ${it.to_agent}`);
+  if (it.task) meta.push(`task ${it.task}`);
+  if (it.reply_to) meta.push('follow-up');
+  const parts = [`<h3>${esc(it.title)}</h3>`,
+    `<p class="meta"><span class="chip">${esc(TYPE_LABEL[it.type] || it.type)}</span>${it.needs_me && it.status === 'open' && projectPrio(it.project) === 'P1' ? '<span class="chip soft">P1 project</span>' : ''}${it.priority === 'high' ? '<span class="chip hot">High priority</span>' : ''}${it.change ? `<span class="chip soft">Scope change: ${esc(it.change)}</span>` : ''}<span>${meta.slice(1).map(esc).join(' · ')}</span></p>`,
+    bulletsHtml(it)];
+  const links = arr(it.links);
+  if (links.length) parts.push(`<ul>${links.map((l) => { const u = safeUrl(l); return `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>` : esc(l)}</li>`; }).join('')}</ul>`);
+  const gh = githubHtml(it);
+  if (gh) parts.push(`<p class="gh-line">${gh}</p>`);
+  if (arr(it.verification).length) parts.push(`<ul class="evidence">${arr(it.verification).map((v) => `<li>${esc(v)}</li>`).join('')}</ul>`);
+  if (it.type === 'delivery' && it.status === 'open') parts.push(proofHtml(it));
+  parts.push(attachmentsHtml(it));
+  const open = it.needs_me && it.status === 'open';
+  const batched = arr(it.recommendations).length > 1;
+  if (it.recommendation && !(batched && open)) parts.push(`<div class="rec"><strong>Recommendation:</strong> ${esc(it.recommendation)}</div>`);
+  if (batched && open) parts.push('<div class="rec"><strong>Approve</strong> accepts every numbered recommendation above.</div>');
+  const v = violations(it);
+  if (v.length) parts.push(`<p class="violation">Protocol: ${esc(v.join(', '))}</p>`);
+  if (hasHidden(it)) parts.push('<p class="violation">Hidden characters were removed from this card. They can hide instructions from you: read it carefully before you approve.</p>');
+  if (open) {
+    if (it.reversible === true && !it.change) {
+      const left = until(it.auto_proceed_at || new Date(ms(it.timestamp) + 4 * 3600e3).toISOString());
+      parts.push(`<p class="timer">${left ? `Agent proceeds with its recommendation in ${left} if you do not answer.` : 'Past 4 hours: the agent may proceed with its recommendation.'}</p>`);
+    } else parts.push('<p class="timer">Not reversible: the agent waits for you.</p>');
+    const off = saving[it.id] ? ' disabled' : '';
+    const pend = pendingAct[it.id];
+    if (pend) parts.push(`<div class="undo" role="status"><span>${esc(DECISION_LABEL[pend.action] || pend.action)}: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
+    else parts.push(`<div class="actions">
+      ${it.type === 'delivery' ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>Approve</button>`}
+      <button class="btn" data-fb-open="${esc(it.id)}"${off}>Feedback</button>
+      <button class="btn" data-act="more_info" data-id="${esc(it.id)}"${off}>More info</button>
+      <button class="btn" data-act="reject" data-id="${esc(it.id)}"${off}>Not approved</button>
+      ${isSnoozed(it) ? `<button class="btn" data-wake="${esc(it.id)}">Wake now</button>` : `<select class="snooze" data-snooze="${esc(it.id)}" aria-label="Snooze this card"${off}><option value="">Snooze</option><option value="1h">1 hour</option><option value="3h">3 hours</option><option value="tomorrow">Tomorrow 9:00</option><option value="monday">Monday 9:00</option></select>`}</div>`);
+    if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}.</p>`);
+    if (saving[it.id]) parts.push('<p class="hint" role="status">Saving your answer...</p>');
+    if (saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
+    if (Object.prototype.hasOwnProperty.call(drafts, it.id) && !pend) {
+      const files = fbFiles[it.id] || [];
+      parts.push(`<div class="row"><input type="text" id="fb-${esc(it.id)}" data-fb-input="${esc(it.id)}" value="${esc(drafts[it.id])}" placeholder="${arr(it.bullets).length > 1 ? '1 yes, 2 no, 3 use option B' : 'Your answer'}" maxlength="1000"><button class="btn primary" data-fb-send="${esc(it.id)}"${uploading[it.id] ? ' disabled' : ''}>Send</button></div>
+        ${assetsCap ? `<div class="attach-row"><label class="btn attach">Attach files<input type="file" data-fb-file="${esc(it.id)}" multiple hidden accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/markdown"></label>
+          ${files.map((f, n) => `<span class="file">${esc(f.name)} <button class="link" data-fb-unfile="${esc(it.id)}" data-n="${n}" aria-label="Remove ${esc(f.name)}">remove</button></span>`).join('')}
+          ${uploading[it.id] ? '<span class="hint">Uploading...</span>' : ''}${uploadErr[it.id] ? `<span class="error">${esc(uploadErr[it.id])}</span>` : ''}</div>` : ''}
+        ${arr(it.bullets).length > 1 ? '<p class="hint">Answer per number, for example: 1 yes, 2 no, 3 use option B</p>' : ''}`);
+    }
+  } else if (it.answer) {
+    const un = unreadFor(it.id);
+    const ans = S.unread.concat(S.answersAll || []).find((x) => x.item_id === it.id) || {};
+    const af = arr(it.answer.attachments || ans.attachments);
+    parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? (roleOf(it.agent || '') === 'lead' ? '. The watchdog wakes the lead within the hour' : '. The lead takes it over on its next check') : ''}.</span>` : ''}</p>`);
+  }
+  const proj = S.projects.find((p) => p.name === it.project) || {};
+  const shippable = opts.ack && it.type === 'delivery' && it.status === 'open' && !(it.pr && it.pr.merged) && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
+  const shipPend = shippable && pendingAct[it.id];
+  if (shipPend) parts.push(`<div class="undo" role="status"><span>Ship it: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
+  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges, deploys and checks ${esc(host(proj.live_url))} shows the change.</p>` : ''}`);
+  if (opts.idea) parts.push(`<div class="actions">${it.status === 'kept' ? '<span class="count">Kept for after the build</span>' : `<button class="btn" data-act="keep_idea" data-id="${esc(it.id)}">Keep for later</button>`}<button class="btn" data-act="acknowledge" data-id="${esc(it.id)}">Drop</button></div>`);
+  const closed = !open && !opts.ack && !opts.idea && it.status !== 'info';
+  return `<article class="card${open ? ' needs' : ''}${closed ? ' closed' : ''}" id="card-${esc(it.id)}" data-card="${esc(it.id)}">${parts.join('')}</article>`;
+}
+
+function section(id, list, empty, opts) {
+  document.getElementById(id).innerHTML = list.length ? list.map((i) => cardHtml(i, opts)).join('') : (empty ? `<p class="empty">${empty}</p>` : '');
+}
+
+// Project tabs: the page shows one project at a time (or all). The choice is remembered per browser.
+let curProject = null;
+function loadProjectChoice() { try { return localStorage.getItem('hub-project'); } catch (e) { return null; } }
+function saveProjectChoice(v) { try { localStorage.setItem('hub-project', v); } catch (e) { /* not kept */ } }
+function pickProject() {
+  const names = S.projects.map((p) => p.name);
+  if (curProject === null) curProject = loadProjectChoice();
+  if (curProject === null || (curProject && !names.includes(curProject))) {
+    const live = S.projects.filter((p) => p.phase !== 'complete' && p.created_at).sort((a, b) => ms(b.created_at) - ms(a.created_at));
+    curProject = names.length > 1 ? ((live[0] || {}).name || '') : '';
+  }
+}
+function renderTabs() {
+  const nav = document.getElementById('ptabs');
+  nav.hidden = S.projects.length < 2;
+  if (nav.hidden) return;
+  const needN = (name) => S.items.filter((i) => i.needs_me && i.status === 'open' && !isSnoozed(i) && (!name || i.project === name)).length;
+  const order = S.projects.slice().sort((a, b) => (a.phase === 'complete') - (b.phase === 'complete') || ms(b.created_at) - ms(a.created_at));
+  const tab = (name, label, extra) => { const n = needN(name); return `<button type="button" class="ptab${curProject === name ? ' on' : ''}${extra || ''}" data-ptab="${esc(name)}" aria-pressed="${curProject === name}">${esc(label)}${n ? ` <span class="badge">${n}</span>` : ''}</button>`; };
+  nav.innerHTML = tab('', 'All projects') + order.map((p) => tab(p.name, p.name, p.phase === 'complete' ? ' done' : '')).join('');
+}
+// A card that a newer card replies to (a new design after feedback, an answer to More info) is
+// replaced: it is hidden everywhere except search results.
+function replacedIds(items) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const NEW_VERSION = ['approval', 'question', 'delivery'];
+  return new Set(items.filter((i) => i.reply_to && byId.has(i.reply_to)).filter((i) => {
+    const old = byId.get(i.reply_to);
+    // A new card of the same kind replaces the old one. Any other reply (a status) only hides
+    // the old card once it is closed, so an open question never disappears.
+    return NEW_VERSION.includes(i.type) || !(old.needs_me && old.status === 'open');
+  }).map((i) => i.reply_to));
+}
+// Alerts link to <hub>#card-<id>: scroll to that card once it is on the page and highlight it.
+let linkedCard = (location.hash || '').replace(/^#/, '');
+window.addEventListener('hashchange', () => { linkedCard = (location.hash || '').replace(/^#/, ''); render(); });
+function showLinkedCard() {
+  if (!/^card-/.test(linkedCard)) return;
+  const el = document.getElementById(linkedCard);
+  if (!el) return;
+  linkedCard = '';
+  el.classList.add('flash');
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(() => el.classList.remove('flash'), 2600);
+}
+let focusMode = false;
+try { focusMode = localStorage.getItem('hub-focus') === '1'; } catch (e) { /* storage blocked */ }
+function applyFocus() {
+  document.body.classList.toggle('focus', focusMode);
+  const b = document.getElementById('focus-toggle');
+  if (b) { b.textContent = focusMode ? 'Show everything' : 'Only what needs me'; b.setAttribute('aria-pressed', String(focusMode)); }
+}
+
+// First-run checklist: what this hub needs before agents can work. Hidden once done or dismissed.
+let setupState = { relay: null };
+let setupHidden = false;
+try { setupHidden = localStorage.getItem('hub-setup-hidden') === '1'; } catch (e) { /* storage blocked */ }
+async function checkSetup() {
+  if (!db || window.HUB_DEMO) return;
+  try { const r = await db.doc('config/alert-relay').get(); setupState.relay = r.exists; } catch (e) { setupState.relay = false; }
+  render();
+}
+function renderSetup() {
+  const el = document.getElementById('setup');
+  if (!el) return;
+  const steps = [
+    [!!db && document.getElementById('perm').hidden, 'Allow saving', 'Open this page on claude.ai while signed in and allow its database when asked, so your answers are saved.'],
+    [!!mcp, 'Allow the Claude Code Remote connector', 'Allow it when the page asks (or in the page\'s Permissions menu). It lets the page start agents, read their costs and wake them when you answer.'],
+    [setupState.relay === true, 'Phone alerts', 'Ask Claude Code: "Create the Agent Hub alert relay from docs/MANUAL.md" so cards that need you reach your phone and email.'],
+    [S.projects.length > 0, 'Add your first project', 'Press Add project, describe what you want built, and start the agents.'],
+  ];
+  const left = steps.filter((s) => !s[0]).length;
+  el.hidden = window.HUB_DEMO || setupHidden || left === 0 || setupState.relay === null;
+  if (el.hidden) return;
+  document.getElementById('setup-list').innerHTML = steps.map(([ok, title, how]) => `<li class="${ok ? 'done' : 'todo'}"><span class="mark" aria-hidden="true">${ok ? '✓' : ''}</span><span><strong>${esc(title)}</strong>${ok ? '' : `<br><span class="hint">${esc(how)}</span>`}</span></li>`).join('');
+}
+
+function render() {
+  renderSetup();
+  applyFocus();
+  setTimeout(showLinkedCard, 0);
+  pickProject();
+  renderTabs();
+  const keep = { items: S.items, agents: S.agents, projects: S.projects, tasks: S.tasks, unread: S.unread, personas: S.personas };
+  const replaced = clean(searchQ).trim() ? new Set() : replacedIds(keep.items);
+  S.items = keep.items.filter((i) => !replaced.has(i.id));
+  if (curProject) {
+    const mine = (x) => (x.project || '') === curProject;
+    S.items = S.items.filter(mine); S.agents = keep.agents.filter(mine); S.projects = keep.projects.filter((p) => p.name === curProject);
+    S.tasks = keep.tasks.filter(mine); S.unread = keep.unread.filter(mine); S.personas = keep.personas.filter(mine);
+  }
+  try { renderView(); } finally { Object.assign(S, keep); }
+}
+function renderView() {
+  const a = document.activeElement;
+  const focusId = a && a.id && (a.dataset.fbInput || a.dataset.msgInput || a.dataset.pf || a.dataset.budget || a.dataset.search) && a.tagName === 'INPUT' ? a.id : null;
+  const caret = focusId ? a.selectionStart : null;
+
+  renderFilters(); renderAgents(); renderProjects(); renderDigest(); renderProgress();
+  const items = S.items.filter(passes);
+  const allItems = S.items; // Needs you, deliveries, flags and ideas are never hidden by filters
+  const openNeeds = allItems.filter((i) => i.needs_me && i.status === 'open');
+  const snoozedList = openNeeds.filter(isSnoozed).sort((x, y) => ms(x.snoozed_until) - ms(y.snoozed_until));
+  const needs = openNeeds.filter((i) => !isSnoozed(i)).sort((x, y) =>
+    (PRIO_RANK[projectPrio(x.project)] - PRIO_RANK[projectPrio(y.project)])
+    || ((x.priority === 'high' ? 0 : 1) - (y.priority === 'high' ? 0 : 1))
+    || (ms(x.timestamp) - ms(y.timestamp)));
+  const deliveries = allItems.filter((i) => i.type === 'delivery' && i.status === 'open');
+  const flags = allItems.filter((i) => i.type === 'audit' && i.priority === 'high' && i.status === 'info');
+  const ideas = allItems.filter((i) => i.type === 'idea' && ['parked', 'kept'].includes(i.status));
+  const used = new Set([...needs, ...deliveries, ...flags, ...ideas].map((i) => i.id));
+  const snoozedIds = new Set(snoozedList.map((i) => i.id));
+  const words = clean(searchQ).toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = (i) => [i.title, i.agent, i.project, i.recommendation, ...arr(i.bullets), ...arr(i.recommendations), i.answer && i.answer.text].map((x) => clean(x).toLowerCase()).join(' ');
+  const feed = words.length
+    ? allItems.filter((i) => words.every((w) => hay(i).includes(w))).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))
+    : items.filter((i) => !used.has(i.id) && !snoozedIds.has(i.id) && i.type !== 'idea');
+  const old = (i) => Date.now() - ms(i.timestamp) > 3 * 86400e3;
+
+  const all = needs.length;
+  const badge = document.getElementById('needs-count');
+  badge.textContent = all;
+  document.getElementById('tile-needs').classList.toggle('hot', all > 0);
+  document.getElementById('t-running').textContent = S.agents.filter(isRunning).length;
+  document.getElementById('t-running-label').textContent = S.agents.length ? `of ${S.agents.length} agents running` : 'Agents running';
+  document.getElementById('t-deliveries').textContent = S.items.filter((i) => i.type === 'delivery' && i.status === 'open').length;
+  document.getElementById('t-ideas').textContent = S.items.filter((i) => i.type === 'idea' && ['parked', 'kept'].includes(i.status)).length;
+  document.title = all ? `(${all}) ${BASE_TITLE}` : BASE_TITLE;
+
+  section('needs', needs, snoozedList.length ? 'Nothing needs you right now, apart from snoozed cards.' : 'Nothing needs you right now.');
+  document.getElementById('snoozed-wrap').hidden = !snoozedList.length;
+  document.getElementById('snoozed-count').textContent = snoozedList.length || '';
+  section('snoozed', snoozedList, '');
+  for (const [key, list] of [['deliveries', deliveries], ['flags', flags]]) {
+    const recent = list.filter((i) => !old(i));
+    const older = list.filter(old);
+    document.getElementById(`${key}-block`).hidden = !list.length;
+    section(key, recent, older.length ? 'Nothing from the last 3 days.' : '', { ack: true });
+    document.getElementById(`${key}-old-wrap`).hidden = !older.length;
+    document.getElementById(`${key}-old-count`).textContent = older.length || '';
+    section(`${key}-old`, older, '', { ack: true });
+  }
+  document.getElementById('deliveries-count').textContent = deliveries.length ? `${deliveries.length} to review` : '';
+  document.getElementById('flags-count').textContent = flags.length || '';
+  section('feed', feed.slice(0, 150), words.length ? `No cards match "${esc(searchQ.trim())}". Search covers the cards loaded on this page: everything open and the latest 300.` : S.items.length ? 'No items match these filters.' : 'Agents’ updates appear here, newest first.');
+  renderLimitBanner();
+  document.getElementById('ideas-count').textContent = ideas.length;
+  const building = S.projects.filter((p) => p.phase !== 'complete').map((p) => p.name);
+  document.getElementById('ideas-note').textContent = building.length || !S.projects.length
+    ? 'New ideas and unplanned features wait here until the build is complete. Nothing here gets built without you.'
+    : 'Builds are complete. Review these ideas and turn the ones you want into a new project.';
+  section('ideas', ideas, 'No parked ideas.', { idea: true });
+  const closedOld = S.items.filter((i) => ['answered', 'acknowledged', 'archived', 'auto_resolved', 'accepted', 'info'].includes(i.status) && Date.now() - ms(i.timestamp) > 30 * 864e5);
+  document.getElementById('maintenance').innerHTML = closedOld.length ? `${closedOld.length} closed items are older than 30 days. <button class="link" id="prune">${isArmed('prune') ? 'Click again to delete them for good' : 'Delete them'}</button>` : '';
+
+  if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (caret != null) el.setSelectionRange(caret, caret); } }
+  const live = document.getElementById('refreshed'); live.classList.remove('off'); live.textContent = `Live · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+// ---------- actions ----------
+
+function parsePerNumber(text) {
+  const re = /(?:^|[,;\n]\s*)(\d{1,2})\s*[.:)\-=]?\s+/g;
+  const marks = []; let m;
+  while ((m = re.exec(text))) marks.push({ n: m[1], start: m.index, after: re.lastIndex });
+  if (!marks.length) return null;
+  const out = {};
+  marks.forEach((mk, i) => { out[mk.n] = text.slice(mk.after, i + 1 < marks.length ? marks[i + 1].start : text.length).replace(/[,;\s]+$/, '').trim(); });
+  return out;
+}
+
+// ---------- undo, snooze, files in answers ----------
+// A decision waits 5 seconds before it is saved, so a mistaken tap can be undone.
+const UNDO_MS = window.HUB_UNDO_MS || 5000; // tests shorten it
+const pendingAct = {};
+function queueAct(id, action, text) {
+  if (pendingAct[id] || saving[id] || uploading[id]) return;
+  const timer = setTimeout(() => { delete pendingAct[id]; act(id, action, text); }, UNDO_MS);
+  pendingAct[id] = { action, text, timer };
+  render();
+}
+function undoAct(id) { const p = pendingAct[id]; if (!p) return; clearTimeout(p.timer); delete pendingAct[id]; render(); }
+// Leaving the page sends what is still waiting rather than dropping it.
+addEventListener('pagehide', () => { for (const [id, p] of Object.entries(pendingAct)) { clearTimeout(p.timer); delete pendingAct[id]; act(id, p.action, p.text); } });
+
+function isSnoozed(it) { return !!(it.snoozed_until && ms(it.snoozed_until) > Date.now()); }
+function snoozeTime(choice) {
+  const d = new Date();
+  if (choice === '1h') return new Date(Date.now() + 3600e3);
+  if (choice === '3h') return new Date(Date.now() + 3 * 3600e3);
+  if (choice === 'tomorrow') { d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; }
+  if (choice === 'monday') { d.setDate(d.getDate() + (((8 - d.getDay()) % 7) || 7)); d.setHours(9, 0, 0, 0); return d; }
+  return null;
+}
+async function snooze(id, until) {
+  try { await db.doc(`items/${id}`).update({ snoozed_until: until ? until.toISOString() : null }); delete saveErr[id]; }
+  catch (e) { saveErr[id] = saveMessage(e); }
+  render();
+}
+
+let assetsCap = null;
+const fbFiles = {};
+const uploading = {};
+const uploadErr = {};
+async function attachFiles(id, list) {
+  if (!assetsCap || !list.length) return;
+  uploading[id] = true; delete uploadErr[id]; render();
+  for (const f of list) {
+    if (f.size > 20 * 1024 * 1024) { uploadErr[id] = `${f.name} is over 20 MB.`; continue; }
+    try {
+      const r = await assetsCap.upload(f);
+      (fbFiles[id] = fbFiles[id] || []).push({ id: r.id, url: r.url, name: clean(f.name).slice(0, 120), kind: /^image\//.test(f.type) ? 'image' : 'file' });
+    } catch (e) { uploadErr[id] = `Could not upload ${f.name} (${(e && e.code) || 'error'}).`; }
+  }
+  delete uploading[id];
+  if (uploadErr[id] === 'Wait for the upload to finish, then send.') delete uploadErr[id];
+  render();
+}
+
+// Save state per card lives outside the DOM, so a live refresh never hides an error or re-enables
+// buttons while a save is still running.
+const saving = {};
+const saveErr = {};
+const NO_SAVE = ['not_granted', 'capability_disabled', 'capability_removed', 'revoked', 'invalid_argument'];
+
+function saveMessage(e) {
+  const code = (e && e.code) || 'error';
+  if (code === 'quota_exceeded') return 'The hub database is full. Delete old items at the bottom of the page, then try again.';
+  if (NO_SAVE.includes(code)) { showPermBanner(); return `Not saved: this page may not save to its database (${code}). Use "Allow saving" at the top, then try again.`; }
+  if (code === 'not_saved') return 'Not saved: the database did not keep your answer. Reload the page and try again.';
+  return `Not saved (${code}). Try again.`;
+}
+
+async function write(fn) {
+  try { return await fn(); } catch (e) {
+    if (e && e.code === 'unavailable') { await new Promise((r) => setTimeout(r, 400 + Math.random() * 600)); return fn(); }
+    throw e;
+  }
+}
+
+// Wakes the agent's own session with a one-off scheduled message a minute from now, so it reads new
+// work right away instead of at its next timed check. (Firing a scheduled task would start a new,
+// empty session instead.) Best effort: the agent's next check picks the work up anyway.
+// One wake per agent per two minutes: the agent reads every unread answer and directive when it
+// runs, so several quick answers become one run instead of several.
+const WAKE_GAP_MS = 2 * 60000;
+const lastWake = {};
+async function wakeAgent(name, force) {
+  const a = S.agents.find((x) => x.agent === name);
+  if (!triggerOn || !mcp || !a || !a.session_id) return;
+  const now = Date.now();
+  if (!force && ((lastWake[name] && now - lastWake[name] < WAKE_GAP_MS) || (a.wake_at && now - ms(a.wake_at) < WAKE_GAP_MS))) return;
+  lastWake[name] = now;
+  // An agent that handed over (fresh_next) gets a new session that starts from its memory doc,
+  // instead of reloading a long transcript on every wake.
+  if (a.fresh_next) { await startAgent(name); return; }
+  try {
+    await mcp.callTool(CC, 'create_trigger', { name: `Wake ${a.agent}`, persistent_session_id: a.session_id, initiation: 'human_request',
+      run_once_at: new Date(now + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      prompt: 'Agent Hub: the CEO answered or sent you work. Run your next loop iteration now.' });
+    if (db) { try { await db.doc(`agents/${name}`).update({ wake_at: new Date(now).toISOString() }); } catch (x) { /* best effort */ } }
+  } catch (e) { /* the agent's own next check reads it */ }
+}
+
+async function act(id, action, text) {
+  const it = S.items.find((i) => i.id === id);
+  if (!it || !db || saving[id]) return;
+  text = clean(text || '').trim();
+  const files = (fbFiles[id] || []).map((f) => ({ id: f.id, url: f.url, name: f.name, kind: f.kind }));
+  saving[id] = true; delete saveErr[id]; render();
+  const now = new Date().toISOString();
+  try {
+    if (MEANING[action]) {
+      let perQ = null;
+      if (action === 'approve' && arr(it.recommendations).length > 1) { perQ = {}; it.recommendations.forEach((r, i) => { perQ[String(i + 1)] = r; }); }
+      if (action === 'feedback') perQ = parsePerNumber(text);
+      const proj = S.projects.find((p) => p.name === it.project) || {};
+      const to = action === 'ship' && proj.lead ? proj.lead : it.agent;
+      await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
+        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files }));
+      const check = await db.doc(`answers/${id}`).get();
+      if (!check.exists) throw { code: 'not_saved' };
+      await write(() => db.doc(`items/${id}`).update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files } }));
+      delete drafts[id]; delete fbFiles[id];
+      wakeAgent(to);
+    } else if (action === 'acknowledge') {
+      await write(() => db.doc(`items/${id}`).update({ status: it.type === 'idea' ? 'archived' : 'acknowledged', acknowledged_at: now }));
+    } else if (action === 'keep_idea') {
+      await write(() => db.doc(`items/${id}`).update({ status: 'kept', kept_at: now }));
+    }
+  } catch (e) {
+    saveErr[id] = saveMessage(e);
+  }
+  delete saving[id];
+  render();
+}
+
+// The page also gets an mcp namespace for its own database, so check that the Claude Code connector
+// is really in this page's manifest before offering one-click start.
+async function initCloud() {
+  try {
+    const m = await useCap('mcp');
+    if (!m) return;
+    const r = await m.listTools(CC);
+    const srv = (r.servers || []).find((x) => x.server === CC);
+    if (srv && (srv.tools || []).some((t) => t.name === 'create_session')) {
+      mcp = m; render();
+      triggerOn = (srv.tools || []).some((t) => t.name === 'create_trigger');
+      if ((srv.tools || []).some((t) => t.name === 'get_session')) { costsOn = true; refreshCosts(); setInterval(refreshCosts, 10 * 60000); }
+    }
+  } catch (e) { mcp = null; }
+}
+
+let perms = null;
+function showPermBanner() { document.getElementById('perm').hidden = false; }
+async function checkPerms() {
+  try { perms = await useCap('permissions'); } catch (e) { perms = null; }
+  if (!perms) return;
+  try { if ((await perms.state('db')) === 'denied') showPermBanner(); } catch (e) { /* state never rejects */ }
+}
+
+function newHubRequest(p) {
+  return [`Create a new Agent Hub for a new project, following docs/NEW-PROJECT.md in github.com/giovannibrees/Agent-Hub-for-Claude-Code.`,
+    `Copy the hub rules (config: protocol, roles, alerts, alert-relay) and the lessons from ${HUB_URL}.`,
+    `Project: ${p.name}`, `Team: ${p.agents}`, `Type: ${p.kind}`, `Size: ${p.size}`, `Live URL: ${p.live || 'none yet'}`, `Repo: ${p.repo || 'none yet'}`, `Priority: ${p.priority}`,
+    `Brief:`, p.brief].join('\n');
+}
+const msgOffer = {}; // agent -> message text that read like a new project
+async function sendMessage(agent, btn) {
+  const text = clean(msgDrafts[agent] || '').trim();
+  if (!text || !db) return;
+  if (looksLikeProject(text) && msgOffer[agent] !== text) { msgOffer[agent] = text; render(); return; }
+  delete msgOffer[agent];
+  btn.disabled = true;
+  try {
+    const ag = S.agents.find((a) => a.agent === agent) || {};
+    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', text, timestamp: new Date().toISOString(), read: false });
+    wakeAgent(agent);
+    delete msgDrafts[agent];
+    render();
+  } catch (e) { btn.disabled = false; btn.textContent = 'Retry'; }
+}
+
+function roleOf(a) {
+  for (const [prefix, r] of [['lead', 'lead'], ['architect', 'architect'], ['design', 'designer'], ['review', 'reviewer'], ['security', 'security'], ['sec', 'security'], ['qa', 'qa'], ['usertest', 'usertest'], ['user', 'usertest'], ['persona', 'usertest'], ['test', 'qa'], ['cleanup', 'cleanup'], ['clean', 'cleanup'], ['docs', 'docs'], ['codex', 'codex'], ['checker', 'checker'], ['check', 'checker']]) if (a.startsWith(prefix)) return r;
+  return 'builder';
+}
+
+function startLine(name, role, project, repo) {
+  return `You are agent "${name}" (role: ${role}) on project "${project}" in the Agent Hub at ${HUB_URL}${repo ? ` for the code in ${repo}` : ''}. First read the hub rules and your role card with ArtifactData: action get, url ${HUB_URL}, collection "config", doc_id "protocol" (then doc_id "roles", section "## ${role}"), then your memory: collection "memory", doc_id "${name}" (missing on a first start). Run one check now, then rest until you are woken, as the rules say (section 2, steps 5 and 6). Follow them for this whole session. The CEO only reads the hub, never this chat.`;
+}
+
+document.getElementById('add-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('add-error');
+  err.hidden = true;
+  if (!db) { err.textContent = 'The database is not available here. Open this page on claude.ai while signed in.'; err.hidden = false; return; }
+  const name = slug(document.getElementById('f-name').value);
+  const brief = clean(document.getElementById('f-brief').value).trim();
+  const repo = document.getElementById('f-repo').value.trim();
+  const kind = document.getElementById('f-kind').value;
+  const size = document.getElementById('f-size').value;
+  const liveUrl = document.getElementById('f-live').value.trim();
+  // Agent names are unique across projects: "lead" in project gym-app becomes "lead-gym-app".
+  const agents = document.getElementById('f-agents').value.split(',').map((s) => slug(s)).filter(Boolean)
+    .map((a) => (a.endsWith(`-${slug(document.getElementById('f-name').value)}`) ? a : `${a}-${slug(document.getElementById('f-name').value)}`));
+  if (!name || !brief || !agents.length) { err.textContent = 'Give the project a name, at least one agent and a brief.'; err.hidden = false; return; }
+  if (S.projects.some((p) => p.name === name)) { err.textContent = `A project called ${name} already exists. Pick another name.`; err.hidden = false; return; }
+  const role = roleOf;
+  // One project per hub: a hub that already has a project hands the new one to Claude, which
+  // publishes a fresh hub page for it (docs/NEW-PROJECT.md).
+  const single = window.HUB_SINGLE_PROJECT !== undefined ? window.HUB_SINGLE_PROJECT : !window.HUB_DEMO;
+  if (single && S.projects.length) {
+    const req = newHubRequest({ name, agents: document.getElementById('f-agents').value, kind: document.getElementById('f-kind').value, size: document.getElementById('f-size').value,
+      live: document.getElementById('f-live').value.trim(), repo, priority: document.getElementById('f-priority').value, brief });
+    const out = document.getElementById('add-result');
+    out.innerHTML = `<h3>${esc(name)} gets its own hub</h3>
+      <p class="note">Each project has its own hub page, so its cards never mix with other projects. Paste this request into Claude Code (any session): it creates the hub, copies your rules and lessons, and starts the agents. You get the new link back.</p>
+      <div class="cmd"><code>${esc(req)}</code><button type="button" class="btn primary" data-copy="${esc(req)}">Copy request</button></div>
+      <button type="button" class="link" id="add-another">Back to the form</button>`;
+    out.hidden = false; document.getElementById('add-form').hidden = true;
+    return;
+  }
+  const btn = document.getElementById('f-submit');
+  btn.disabled = true;
+  try {
+    const now = new Date().toISOString();
+    await db.doc(`projects/${name}`).set({ name, goal: brief.split('\n')[0].replace(/^#+\s*/, '').slice(0, 160), brief, repo, kind, size, live_url: liveUrl, phase: 'planning', priority: document.getElementById('f-priority').value,
+      scope: [], never: [], lead: agents.find((a) => role(a) === 'lead') || '', agents: agents.map((a) => ({ name: a, role: role(a) })), created_at: now });
+    for (const a of agents) await db.doc(`agents/${a}`).set({ agent: a, project: name, role: role(a), registered_at: now, state: 'registered' });
+    const out = document.getElementById('add-result');
+    const copy = (t) => `<div class="cmd"><code>${esc(t)}</code><button type="button" class="btn" data-copy="${esc(t)}">Copy</button></div>`;
+    const cloud = startBlocked ? `<div class="cloud-start"><p class="note">Your organization does not allow this page to start sessions. Copy the start request and paste it into a Claude Code session: it starts every agent, lead first.</p>
+        <button type="button" class="btn primary" data-copy-start="${esc(name)}">Copy start request</button></div>
+      <details><summary>Or start them one by one</summary>` : mcp ? `<div class="cloud-start"><p class="note">Start every agent as a Claude Code session in the cloud${githubRepo(repo) ? ` on ${esc(githubRepo(repo))}` : ''}. They run in auto mode and report here; the lead starts with the plan.</p>
+        <label hidden>Cloud environment <select id="env-pick"></select></label>
+        <button type="button" class="btn primary" data-start-all="${esc(name)}">Start ${agents.length} agent${agents.length === 1 ? '' : 's'} in the cloud</button>
+        <p class="hint" id="start-all-msg" role="status"></p></div>
+      <details><summary>Or start them yourself</summary>` : '';
+    out.innerHTML = `<h3>${esc(name)} is ready</h3>${cloud}
+      <p class="note">For each agent, open a new Claude Code session${repo ? ` on ${esc(repo)}` : ''} (claude.ai/code, the desktop app or a terminal), switch it to auto mode so it can write to this page, and paste its line. The lead starts by writing the plan; you approve it in Needs you.</p>
+      <ol class="steps">${agents.map((a) => `<li>${esc(a)} (${role(a)})${copy(startLine(a, role(a), name, repo))}</li>`).join('')}</ol>${mcp || startBlocked ? '</details>' : ''}
+      <button type="button" class="link" id="add-another">Add another project</button>`;
+    out.hidden = false;
+    document.getElementById('add-form').hidden = true;
+    fillEnvPicker();
+  } catch (x) {
+    err.textContent = x && x.code === 'quota_exceeded' ? 'The hub database is full. Delete old items first.' : `Could not create the project (${(x && x.code) || 'error'}).`;
+    err.hidden = false;
+  }
+  btn.disabled = false;
+});
+
+// Deleting needs a second click within 5 seconds; the first click only arms the button.
+function armDelete(btn, label) {
+  const key = btn.dataset.delPersona ? `p:${btn.dataset.delPersona}` : btn.id;
+  if (isArmed(key)) { delete armed[key]; return true; }
+  armed[key] = Date.now(); btn.textContent = label;
+  setTimeout(() => { if (armed[key] && !isArmed(key)) { delete armed[key]; render(); } }, 5100);
+  return false;
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.copyStart) {
+    const label = t.textContent;
+    try { await navigator.clipboard.writeText(startRequest(t.dataset.copyStart)); t.textContent = 'Copied: paste it into a Claude Code session'; }
+    catch (x) { t.textContent = 'Copy failed: open the agents\' start lines instead'; }
+    setTimeout(() => { t.textContent = label; }, 3000);
+    return;
+  }
+  if (t.dataset.copy) {
+    try { await navigator.clipboard.writeText(t.dataset.copy); t.textContent = 'Copied'; }
+    catch (x) { const code = t.previousElementSibling; if (code) window.getSelection().selectAllChildren(code); t.textContent = 'Press Ctrl+C'; }
+    setTimeout(() => { t.textContent = 'Copy'; }, 1600);
+    return;
+  }
+  if (t.dataset.act) { if (MEANING[t.dataset.act]) queueAct(t.dataset.id, t.dataset.act); else act(t.dataset.id, t.dataset.act); return; }
+  if (t.dataset.undo) { undoAct(t.dataset.undo); return; }
+  if (t.dataset.wake) { snooze(t.dataset.wake, null); return; }
+  if (t.dataset.fbUnfile) { const l = fbFiles[t.dataset.fbUnfile] || []; l.splice(Number(t.dataset.n), 1); render(); return; }
+  if (t.dataset.resume) { scheduleResume([t.dataset.resume]); return; }
+  if (t.id === 'resume-all') { scheduleResume(limitedAgents().map((a) => a.agent)); return; }
+  if (t.dataset.fbOpen) {
+    const id = t.dataset.fbOpen;
+    if (Object.prototype.hasOwnProperty.call(drafts, id)) delete drafts[id]; else drafts[id] = '';
+    render();
+    const i = document.getElementById(`fb-${id}`); if (i) i.focus();
+    return;
+  }
+  if (t.dataset.fbSend) {
+    const id = t.dataset.fbSend;
+    const text = (drafts[id] || '').trim();
+    if (uploading[id]) { uploadErr[id] = 'Wait for the upload to finish, then send.'; render(); return; }
+    if (text || (fbFiles[id] || []).length) queueAct(id, 'feedback', text); else { const i = document.getElementById(`fb-${id}`); if (i) i.focus(); }
+    return;
+  }
+  if (t.dataset.filterAgent) { filters.agent = filters.agent === t.dataset.filterAgent ? '' : t.dataset.filterAgent; saveFilters(); render(); return; }
+  if (t.dataset.msgOpen) { msgDrafts[t.dataset.msgOpen] = ''; render(); const i = document.querySelector(`[data-msg-input="${CSS.escape(t.dataset.msgOpen)}"]`); if (i) i.focus(); return; }
+  if (t.dataset.msgSend) { sendMessage(t.dataset.msgSend, t); return; }
+  if (t.dataset.jump) { const el = document.getElementById(t.dataset.jump); if (el) { const d = el.querySelector('details'); if (d) d.open = true; el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } return; }
+  if (t.id === 'bc-toggle') { const p = document.getElementById('bc-panel'); p.hidden = !p.hidden; document.getElementById('add-panel').hidden = true; if (!p.hidden) document.getElementById('bc-text').focus(); return; }
+  if (t.id === 'bc-cancel') { document.getElementById('bc-panel').hidden = true; return; }
+  if (t.id === 'add-toggle') { document.getElementById('bc-panel').hidden = true; }
+  if (t.id === 'add-toggle') { const p = document.getElementById('add-panel'); p.hidden = !p.hidden; if (!p.hidden) document.getElementById('f-name').focus(); return; }
+  if (t.id === 'add-cancel') { document.getElementById('add-panel').hidden = true; return; }
+  if (t.dataset.addPersona && db) {
+    const project = t.dataset.addPersona;
+    const d = pfDrafts[project] || {};
+    const name = String(d.name || '').trim();
+    const age = parseInt(d.age, 10);
+    if (!name || !(age > 0 && age < 120)) { projectMsg(project, 'Give the profile a name and an age.'); return; }
+    t.disabled = true;
+    delete pfDrafts[project];
+    try {
+      await db.doc(`personas/${project}--${slug(name)}`).set({ project, name, age, it_skill: d.it_skill || 'average', device: d.device || 'phone',
+        goals: String(d.goals || '').trim(), needs: String(d.needs || '').trim(), created_at: new Date().toISOString() });
+      render();
+      projectMsg(project, `Added ${name}.`);
+    } catch (x) { pfDrafts[project] = d; render(); projectMsg(project, 'Could not save the profile. Try again.'); }
+    return;
+  }
+  if (t.dataset.delPersona && db) {
+    if (!armDelete(t, 'Click again to remove')) return;
+    try { await db.doc(`personas/${t.dataset.delPersona}`).delete(); } catch (x) { /* stays listed */ } return; }
+  if (t.dataset.runTest && db) {
+    const project = t.dataset.runTest;
+    const who = t.dataset.persona;
+    t.disabled = true;
+    try {
+      const to = await directProject(project, 'usertest', `Run a user test ${who ? `as the customer profile "${who}"` : 'with every customer profile'} (protocol section 8). Report per profile.`);
+      projectMsg(project, `User test requested from ${to}.`);
+    } catch (x) { projectMsg(project, x.message || 'Could not send. Try again.'); }
+    t.disabled = false;
+    return;
+  }
+  if (t.dataset.team && db) {
+    const project = t.dataset.project;
+    const ask = {
+      plan: ['Planning session', 'Run a planning session (protocol section 10): a round table of product, architecture, design and security viewpoints on the brief, then post the plan card with the options weighed and why you chose one.'],
+      review: ['Team review', 'Run a team review (protocol section 10) of the latest delivery, design or preview: product, design, security and QA viewpoints, then one approval card with the combined verdict and the fixes you recommend.'],
+      brief: ['Sharpen my brief', 'Sharpen the brief (protocol section 10): post ONE question card with 5 to 8 numbered questions about users, edge cases, scope and success, each with your recommended answer. After the answer, rewrite the brief and show the new version in a status card.'],
+    }[t.dataset.team];
+    t.disabled = true;
+    try { const to = await directProject(project, 'lead', ask[1]); projectMsg(project, `${ask[0]} requested from ${to}.`); }
+    catch (x) { projectMsg(project, x.message || 'Could not send. Try again.'); }
+    t.disabled = false;
+    return;
+  }
+  if (t.dataset.runAudit && db) {
+    const project = t.dataset.runAudit;
+    t.disabled = true;
+    try {
+      const to = await directProject(project, 'lead', 'Run a code audit (protocol section 9): security, cleanup and reviewer passes over the whole codebase, then one approval card with the fixes.');
+      projectMsg(project, `Code audit requested from ${to}.`);
+    } catch (x) { projectMsg(project, x.message || 'Could not send. Try again.'); }
+    t.disabled = false;
+    return;
+  }
+  if (t.dataset.start) { startAgent(t.dataset.start); return; }
+  if (t.dataset.startAll) {
+    const project = t.dataset.startAll; const msg = document.getElementById('start-all-msg');
+    t.disabled = true; if (msg) msg.textContent = 'Starting the agents...';
+    await startProject(project);
+    const failed = S.agents.filter((a) => a.project === project && startErr[a.agent]);
+    const started = S.agents.filter((a) => a.project === project && a.session_id).length;
+    if (msg) msg.textContent = failed.length ? startErr[failed[0].agent] : `${started} agent${started === 1 ? '' : 's'} started. Each one appears under Agents with an Open session link.`;
+    t.disabled = !!started && !failed.length;
+    return;
+  }
+  if (t.id === 'b-write') { writeBrief(); return; }
+  if (t.id === 'perm-fix') {
+    const banner = document.getElementById('perm');
+    try {
+      if (!perms) throw new Error('no panel');
+      await perms.manage();
+      const st = await perms.state('db');
+      if (st === 'granted' || st === 'prompt') { banner.hidden = true; for (const k of Object.keys(saveErr)) delete saveErr[k]; render(); }
+    } catch (x) { banner.textContent = 'Your answers cannot be saved. Open this page\'s Permissions menu on claude.ai, allow its database, then reload.'; }
+    return;
+  }
+  if (t.dataset.ptab !== undefined) { curProject = t.dataset.ptab; saveProjectChoice(curProject); render(); return; }
+  if (t.dataset.nudge) { const n = t.dataset.nudge; nudged[n] = true; render(); await wakeAgent(n, true); return; }
+  if (t.id === 'setup-hide') { setupHidden = true; try { localStorage.setItem('hub-setup-hidden', '1'); } catch (x) { /* not kept */ } render(); return; }
+  if (t.id === 'focus-toggle') { focusMode = !focusMode; try { localStorage.setItem('hub-focus', focusMode ? '1' : '0'); } catch (x) { /* not kept */ } render(); return; }
+  if (t.id === 'flt-clear') { filters = { agent: '', project: '', type: '' }; saveFilters(); render(); return; }
+  if (t.id === 'add-another') { document.getElementById('add-result').hidden = true; const f = document.getElementById('add-form'); f.reset(); f.hidden = false; return; }
+  if (t.id === 'prune' && db) {
+    if (!armDelete(t, 'Click again to delete them for good')) return;
+    t.disabled = true;
+    const old = S.items.filter((i) => ['answered', 'acknowledged', 'archived', 'auto_resolved', 'accepted', 'info'].includes(i.status) && Date.now() - ms(i.timestamp) > 30 * 864e5);
+    for (const i of old) { try { await db.doc(`items/${i.id}`).delete(); await db.doc(`answers/${i.id}`).delete(); } catch (x) { break; } }
+  }
+});
+
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.matches || !d.matches('details[data-keep]')) return;
+  if (d.open) openDetails.add(d.id); else openDetails.delete(d.id);
+}, true);
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.snooze) { const until = snoozeTime(e.target.value); if (until) snooze(e.target.dataset.snooze, until); return; }
+  if (e.target.dataset.fbFile) { attachFiles(e.target.dataset.fbFile, [...e.target.files]); return; }
+  if (e.target.dataset.budget) {
+    const name = e.target.dataset.budget;
+    const v = e.target.value.trim() === '' ? 0 : Number(e.target.value);
+    if (!Number.isFinite(v) || v < 0) return;
+    const p = S.projects.find((x) => x.name === name) || {};
+    db.doc(`projects/${name}`).update({ budget_usd: Math.round(v * 100) / 100 })
+      .then(async () => {
+        delete budgetDrafts[name]; render();
+        // A paused project restarts only when its lead hears about the new budget.
+        if (p.budget_paused && v > Number(p.spent_usd || 0) && p.lead) {
+          try { await db.collection('directives').add({ to: p.lead, project: name, from: 'ceo', via: 'page', text: `Budget raised to $${v.toFixed(2)}. Clear budget_paused and budget_warned and restart the agents that stopped for the budget.`, timestamp: new Date().toISOString(), read: false }); } catch (x) { /* the lead sees budget_usd on its next check */ }
+          wakeAgent(p.lead);
+        }
+      })
+      .catch((x) => projectMsg(name, saveMessage(x)));
+    return;
+  }
+  if (e.target.id === 'alerts-level') {
+    const err = document.getElementById('alerts-err'); err.hidden = true;
+    db.doc('config/alerts').set({ level: e.target.value, updated_at: new Date().toISOString() })
+      .catch((x) => { err.textContent = saveMessage(x); err.hidden = false; });
+    return;
+  }
+  if (e.target.id === 'env-pick') { try { localStorage.setItem('hub-env', e.target.value); } catch (x) { /* storage blocked */ } return; }
+  const t = e.target;
+  if (t.dataset && t.dataset.pf && t.tagName === 'SELECT') (pfDrafts[t.dataset.pf] = pfDrafts[t.dataset.pf] || {})[t.dataset.field] = t.value;
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.dataset.budget) { budgetDrafts[e.target.dataset.budget] = e.target.value; return; }
+  if (e.target.id === 'search') { searchQ = e.target.value; render(); return; }
+  const t = e.target;
+  if (t.dataset.pf) { (pfDrafts[t.dataset.pf] = pfDrafts[t.dataset.pf] || {})[t.dataset.field] = t.value; }
+  if (t.dataset.fbInput) drafts[t.dataset.fbInput] = t.value;
+  if (t.dataset.msgInput) msgDrafts[t.dataset.msgInput] = t.value;
+});
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (e.key === 'Escape' && t.dataset.fbInput) { delete drafts[t.dataset.fbInput]; t.blur(); render(); return; }
+  if (e.key === 'Escape' && t.dataset.msgInput) { delete msgDrafts[t.dataset.msgInput]; t.blur(); render(); return; }
+  if (e.key !== 'Enter') return;
+  if (t.dataset.fbInput) { e.preventDefault(); const b = document.querySelector(`[data-fb-send="${CSS.escape(t.dataset.fbInput)}"]`); if (b) b.click(); }
+  if (t.dataset.msgInput) { e.preventDefault(); const b = document.querySelector(`[data-msg-send="${CSS.escape(t.dataset.msgInput)}"]`); if (b) b.click(); }
+});
+document.getElementById('bc-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = clean(document.getElementById('bc-text').value).trim();
+  const st = document.getElementById('bc-status');
+  const leads = S.agents.filter((a) => a.role === 'lead');
+  st.hidden = false;
+  if (!db) { st.textContent = 'The database is not available here.'; return; }
+  if (!text) return;
+  if (!leads.length) { st.textContent = 'There are no lead agents yet. Add a project with a lead first.'; return; }
+  if (looksLikeProject(text) && e.submitter && e.submitter.id !== 'bc-anyway') { offerNewProject(text, st, 'bc-anyway', 'Send to all leads anyway'); return; }
+  const btn = document.getElementById('bc-send');
+  btn.disabled = true;
+  const bid = `bc_${Date.now().toString(36)}`;
+  let sent = 0;
+  for (const l of leads) {
+    try { await db.collection('directives').add({ to: l.agent, project: l.project || '', from: 'ceo', via: 'page', text, broadcast: bid, timestamp: new Date().toISOString(), read: false }); sent++; wakeAgent(l.agent); } catch (x) { break; }
+  }
+  btn.disabled = false;
+  st.textContent = sent === leads.length ? `Sent to ${sent} lead${sent === 1 ? '' : 's'}: ${leads.map((l) => l.agent).join(', ')}.` : `Sent to ${sent} of ${leads.length} leads. Try again for the rest.`;
+  if (sent === leads.length) document.getElementById('bc-text').value = '';
+});
+
+// A message that reads like a new build request is better as its own project.
+function looksLikeProject(text) {
+  const t = text.trim();
+  return t.length > 400 || /^(please\s+)?(build|create|make|develop|design|launch)\b|^(i want|i need|let'?s build|new (app|tool|project|site|website))\b|\bbuild (me )?(a|an)\s/i.test(t);
+}
+function offerNewProject(text, el, anywayId, anywayLabel) {
+  el.hidden = false;
+  el.innerHTML = `This reads like a new project, not an instruction for agents already at work. <button type="button" class="btn primary" data-new-project="1">Start it as a new project</button> <button type="submit" class="btn" id="${anywayId}">${esc(anywayLabel)}</button>`;
+  el.dataset.pending = text;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-new-project]');
+  if (!b) return;
+  const holder = b.closest('[data-pending]');
+  const text = holder ? holder.dataset.pending : '';
+  document.getElementById('bc-panel').hidden = true;
+  const panel = document.getElementById('add-panel'); panel.hidden = false;
+  document.getElementById('add-result').hidden = true; document.getElementById('add-form').hidden = false;
+  document.getElementById('f-brief').value = text;
+  const m = text.match(/["\u201c]([^"\u201d]{2,40})["\u201d]/);
+  if (m && !document.getElementById('f-name').value) document.getElementById('f-name').value = slug(m[1]);
+  document.getElementById('f-name').focus();
+  panel.scrollIntoView({ block: 'start' });
+});
+
+document.getElementById('f-team').addEventListener('change', (e) => { document.getElementById('f-agents').value = e.target.value; });
+
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.auto && db) {
+    try { await db.doc(`projects/${t.dataset.auto}`).update({ auto_release: t.checked }); } catch (x) { t.checked = !t.checked; }
+    return;
+  }
+  if (!t.dataset || !t.dataset.prio || !db) return;
+  try { await db.doc(`projects/${t.dataset.prio}`).update({ priority: t.value }); } catch (x) { t.closest('.project').insertAdjacentHTML('beforeend', '<p class="error">Could not save the priority. Try again.</p>'); }
+});
+
+document.getElementById('filters').addEventListener('change', (e) => {
+  const key = { 'flt-agent': 'agent', 'flt-project': 'project', 'flt-type': 'type' }[e.target.id];
+  if (key) { filters[key] = e.target.value; saveFilters(); render(); }
+});
+
+// ---------- data ----------
+
+// Items come from three queries so nothing open can fall out of view: the newest items (feed),
+// every open/parked item (Needs you, deliveries, ideas) and audit items (lead flags).
+const ITEM_KEYS = ['recentItems', 'openItems', 'auditItems'];
+function mergeItems() {
+  const byId = new Map();
+  for (const k of ITEM_KEYS) for (const it of S[k] || []) byId.set(it.id, it);
+  S.items = [...byId.values()].sort((a, b) => ms(b.timestamp) - ms(a.timestamp));
+}
+
+function subscribe(path, key, query) {
+  const q = query(db.collection(path));
+  q.onSnapshot((snap) => {
+    S[key] = snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+    if (ITEM_KEYS.includes(key)) mergeItems();
+    if (key === 'agents' && !costsRun) refreshCosts();
+    render();
+  }, () => { const l = document.getElementById('refreshed'); l.classList.add('off'); l.textContent = 'Connection lost. Reload the page.'; });
+}
+
+(async () => {
+  if (window.HUB_DEMO) document.getElementById('demo-banner').hidden = false;
+  try { db = await useCap('db'); } catch (e) { db = null; }
+  if (!db) {
+    document.getElementById('offline').hidden = false;
+    document.getElementById('refreshed').textContent = 'Offline';
+    return;
+  }
+  checkPerms();
+  initCloud();
+  checkSetup();
+  try { assetsCap = await useCap('assets'); } catch (e) { assetsCap = null; }
+  db.collection('projects').limit(1).get().then((q) => { if (q.empty) document.getElementById('add-panel').hidden = false; }).catch(() => {});
+  subscribe('items', 'recentItems', (c) => c.orderBy('timestamp', 'desc').limit(300));
+  subscribe('items', 'openItems', (c) => c.where('status', 'in', ['open', 'parked', 'kept']).limit(1000));
+  subscribe('items', 'auditItems', (c) => c.where('type', '==', 'audit').limit(200));
+  subscribe('agents', 'agents', (c) => c.limit(200));
+  subscribe('projects', 'projects', (c) => c.limit(100));
+  subscribe('tasks', 'tasks', (c) => c.limit(1000));
+  subscribe('answers', 'unread', (c) => c.where('read', '==', false).limit(500));
+  subscribe('personas', 'personas', (c) => c.limit(500));
+  // Phone alert level: agents read config/alerts before they push a notification.
+  db.doc('config/alerts').onSnapshot((d) => {
+    const lv = (d.exists && d.data().level) || 'important';
+    const sel = document.getElementById('alerts-level');
+    if (document.activeElement !== sel) sel.value = ['important', 'all', 'off'].includes(lv) ? lv : 'important';
+    document.getElementById('alerts-wrap').hidden = false;
+  }, () => {});
+  setInterval(render, 60000); // keeps "time ago", idle dots and 4-hour clocks current
+})();
+</script>
