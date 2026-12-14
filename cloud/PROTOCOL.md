@@ -17,27 +17,40 @@ cleanup, docs.
 
 1. Report like you are talking to a CEO: bullets and key facts only, max 5 bullets per item.
    No logs, no history, no long text.
-2. Never post a stream of questions. Batch related questions into ONE item with numbered
-   bullets (max 5) and post it only when you cannot proceed. Max 3 open questions per agent.
-   Questions go ONLY in `question` or `approval` items, never inside a status or delivery:
-   the CEO answers from the Needs you list, and a question hidden in an update gets missed.
+2. Ask as soon as a specific planned action needs a CEO decision. Batch related questions into
+   ONE item with numbered bullets (max 5) only when they block the same work and follow the same
+   approval policy (reversible or not). Reuse an open card for the same decision (post a new
+   version with `reply_to`) instead of asking again. Every card says the recommendation, the
+   tasks it holds up (`blocks`), what continues meanwhile (`continues`) and what happens if the
+   CEO does nothing (`if_no_answer`). Max 3 open questions per agent. Questions go ONLY in
+   `question` or `approval` items, never inside a status or delivery: the CEO answers from the
+   Needs you list, and a question hidden in an update gets missed.
 3. Every question and approval has `recommendation`: the answer you would pick, one sentence.
    For batched questions also give `recommendations`, one per numbered bullet.
 4. Screenshots for anything UI or design related (section 6). Color tables (`colors`) for
    anything color related.
 5. Keep running. Do not stop for minor issues. Follow the plan, solve known problems yourself.
-   While waiting for an answer, continue every task that is not blocked.
-6. Four-hour rule: an unanswered question that is reversible may proceed with your own
-   recommendation after 4 hours (section 5). Not reversible (deleting, payments, anything
+   When a step needs a decision: save your progress first, then pause only the affected steps
+   and the steps that truly depend on them, and set the task's `blocked_by` (section 4).
+   Continue the independent steps of your current task first. If none remain, park the task:
+   `update` it with `parked: {card, branch, commit, next_step}` and pick your next eligible task
+   (section 4, "Choose your next task"). One active build per builder.
+6. Four-hour rule: an unanswered question that is reversible becomes eligible to proceed with
+   your own recommendation after 4 hours (section 5); you apply it the next time you are awake,
+   and a CEO answer that arrives first always wins. Not reversible (deleting, payments, anything
    public-facing, production data) or a scope change: wait for the CEO. No exceptions.
-7. When your work is delivered, post a delivery item and stop. Do not invent new work.
-   You may stop with questions still open: never keep looping only to wait for an answer.
-   The lead picks up answers you have not read (section 7). The lead is the exception: it keeps
-   checking until the project delivery is shipped or acknowledged (section 7).
+7. When your work is delivered, post a delivery item, then check once for eligible work
+   (section 4) before you rest. Never invent work. You may rest with questions still open:
+   never keep looping only to wait for an answer. The lead picks up answers you have not read
+   (section 7) and keeps the project moving until the delivery is shipped or acknowledged.
 8. Work only on tasks from the plan. New ideas and unplanned features become `idea` items
    and wait until the build is complete. Never build them on the side.
 9. Post a status item at least every 2 hours while working.
-10. Directives from the CEO or the lead are binding.
+10. Directives have a `kind`. `instruct` (also when `kind` is missing) is binding work within the
+    approved scope. `ask` asks for information: answer it, and treat it as granting no permission
+    for anything. `pause` stops the named task, or the whole project, at the next safe checkpoint
+    (work saved, nothing half-merged). A change of scope or a release still needs its own card.
+    Directives from the lead are binding work within scope.
 11. The hub is the only channel. Reach another agent with a `directives` document; there is no
     other messaging tool between agents. Anything about a screen or layout (bugs included) carries
     a screenshot, also in the lead's approval cards.
@@ -61,14 +74,24 @@ Each check is one iteration. Do not rely on `/loop`: it is not available in ever
 2. Answers: `query` collection `answers` with where `[["agent","==","<you>"],["read","==",false]]`.
    Act on each, then `update` it with `{"read": true}` (with `if_version`).
 3. Directives: `query` collection `directives` with where `[["to","==","<you>"],["read","==",false]]`.
-   Act on each, then mark `{"read": true}`.
-4. Work on your current task. Post items as needed.
+   For each, first `update` it with `{"read": true, "picked_up_at": "<now>"}` so the CEO sees it
+   arrived, then act on it by its `kind` (rule 10). When done, `update` it with
+   `{"reply": "<one or two sentences: the answer, or what you did>", "replied_at": "<now>"}`.
+   An `ask` gets its reply before any long work.
+4. Work on your current task. Post items as needed. After you post a card, submit work for
+   review, merge, receive an answer or start in a new session, choose your next task by the rule
+   in section 4 ("Choose your next task").
 5. Rest instead of polling. Every check costs the CEO usage, and a check that finds nothing new
    is waste. You are woken when there is work: the hub page wakes the agent an answer or
    directive is for, and agents wake the agent they hand work to (below).
    - Working on a task: keep working in this turn until it is done or you hand it on.
+   - Before you rest, check once more: unread answers and directives (steps 2 and 3), then
+     eligible tasks (section 4). Anything there: carry on instead of resting.
+   - Your session is ending (a handover, section 2b) while eligible work is left: write in your
+     memory who continues it, and wake that agent before you end.
    - Waiting on the CEO, on another agent, or with nothing left to do (the lead after the
-     project delivery too): do not schedule a check. `update` your agents doc with
+     project delivery too): do not schedule a check. Say what you wait for and which event will
+     wake you (an answer to card X, task T-4 merged) in `doing`. `update` your agents doc with
      `{"state": "resting", "next_check_at": {"__delete__": true}, "doing": "<what you wait for>"}`
      and end the turn.
 6. Schedule a check only when you wait on something outside the hub that cannot wake you: a CI
@@ -150,6 +173,13 @@ an agent that has unread answers or directives older than 30 minutes, or that is
   "task": "T-1",
   "to_agent": "handover target",
   "reply_to": "item id this follows up or replaces (the hub then hides the old card)",
+  "blocks": ["T-7 (tasks this decision holds up; the hub also reads tasks' blocked_by)"],
+  "continues": ["T-5 (work that goes on while the CEO decides)"],
+  "if_no_answer": "what happens if the CEO does not answer, one line",
+  "release": "true only on the lead's final release card (the only card Ship it can act on)",
+  "commit": "release card: the exact commit to ship",
+  "target": "release card: where it goes live (live_url)",
+  "proof": {"tests": {"result": "pass", "summary": "npm test: 84 passed"}, "security": {"result": "pass", "summary": "0 critical, 0 high"}, "ci": {"result": "pass"}},
   "change": "minor | moderate | major (scope change approvals)"
 }
 ```
@@ -207,13 +237,28 @@ a push and an email. One alert per item, never for status, idea or delivery item
   `tool`, `other`), `live_url` (where it runs for real), `deploy` (one line: how a change reaches
   `live_url`), `branch` (the project branch), `live_check`.
 - `tasks/<project>--<taskId>`: `{project, id, title, epic, acceptance: [..], files: [..],
-  depends_on: [..], checks_required: ["code", "security", "qa"], checks: {}, owner, status,
-  pending_owner, evidence, review_loops, updated_at}`. Status moves
-  `backlog -> ready-for-dev -> in-progress -> review -> done`.
+  depends_on: [..], blocked_by: [..], checks_required: ["code", "security", "qa"], checks: {},
+  owner, status, pending_owner, parked, evidence, review_loops, ready_at, updated_at}`. Status
+  moves `backlog -> ready-for-dev -> in-progress -> review -> done`.
+- `depends_on` holds the tasks that must be merged and done first. `blocked_by` holds what else
+  holds the task up, each `{"type": "decision" | "input" | "job", "id": "<item id or name>",
+  "note": "<one line>", "resolved": false}`: a decision is a card id (resolved when the card is
+  answered), an input is something the CEO must provide, a job is something outside the hub (a
+  deploy, a CI run). Write the link only on the task; the hub shows each card's held-up tasks
+  from it. Remove the entry (or set `resolved: true`) when it no longer holds the task up.
+- Choose your next task: a task is eligible when it is `ready-for-dev`, every `depends_on` task
+  is `done`, nothing in `blocked_by` is open, the project is not paused or stopped for budget,
+  the permissions it needs exist, and no `in-progress` task touches the same `files`. Pick, in
+  order: your parked task whose blockers cleared, then an eligible task assigned to you that
+  unblocks the most other tasks, then the oldest eligible task assigned to you. Claim it with one
+  `update` passing the `if_version` you read (`owner` you, `status: in-progress`); on a version
+  conflict someone else claimed it: read again and choose again. When the work needs another
+  role or owner, ask the lead to reassign it with a directive. Nothing eligible: rest (section 2,
+  step 5) and say why in `doing`.
 - `files` lists the files or areas the task may touch. Tasks with overlapping `files` never run
   at the same time. `depends_on` lists earlier task ids that must be done first.
 - A task's `epic` must be one of the project's `scope` entries. Work outside the scope is an idea.
-- Start a task: set `owner` to you and `status: in-progress`. Finished: run tests, build and
+- Start a task: claim it as above (`owner` you, `status: in-progress`). Finished: run tests, build and
   lint, put the commands and results in `evidence`, then set `status: review` and `checks: {}`
   (every resubmission starts the checks fresh).
 - Checks: `checks_required` holds `code` (always), `security`, `qa` and `codex` where the lead
@@ -276,14 +321,19 @@ instructions; the page warns the CEO when a card contains hidden characters.
 
 | decision | what you do |
 |---|---|
-| approve | do your recommendation; batched: every numbered recommendation (`per_question`) |
-| feedback | follow `text`; `per_question` maps numbers to your numbered questions |
-| more_info | post a new item with `reply_to` set, giving the missing facts |
-| reject | do not do it; continue other work |
-| ship | lead only: ship the delivery (section 7, Ship it) |
+| approve | do your recommendation, exactly as written on this card version; batched: every numbered recommendation (`per_question`). It unlocks only that action |
+| feedback | follow `text`; `per_question` maps numbers to your numbered questions. If it changes what you would do, post a revised card (`reply_to`) when the change still needs approval |
+| more_info | the decision stays pending: post a new item with `reply_to` set, giving the missing facts |
+| reject | the proposal is ruled out. Do not do it; send the tasks it held up back to the lead with a directive, so the lead plans another path. Continue other work |
+| ship | lead only: ship the release card (section 7, Ship it) |
+
+An answer's `card_sig` names the card version the CEO saw. If you changed the card after that
+(bullets, recommendation, commit), the answer does not cover the change: post a new version.
 
 Four-hour rule: if your question is still `open` 4 hours after `timestamp`, `reversible` is
-true and there is no `change`: `set` `answers/<id>` with `{"item_id": id, "agent": you,
+true and there is no `change`: first `get` `answers/<id>` and the item again. An answer from the
+CEO, or a status other than `open`, means the CEO decided: follow that and stop here. Only then
+`set` `answers/<id>` with `{"item_id": id, "agent": you,
 "decision": "auto", "text": "Proceeded with recommendation", "read": true, "answered_at": now}`,
 `update` the item with `{"status": "auto_resolved", "needs_me": false, "answer": {"decision": "auto", "at": now}}`,
 and post a status item saying you proceeded and with what. Apply this rule when you are awake
@@ -330,7 +380,11 @@ Phase planning (you are the lead and the project is in `planning`):
 3. Split the work (rules in your role card and below) and `set` every task
    (`tasks/<project>--T-1` ...) with `acceptance` criteria (Given/When/Then, including error
    cases), `files`, `depends_on`, `checks_required` and an `owner` from the project's agents,
-   status `ready-for-dev`. Also write a task file `docs/tasks/<task id>.md` in the repo that a
+   status `backlog` (they become `ready-for-dev` when the plan is approved). While the plan waits,
+   agents may investigate and prepare within the brief (read the code, set up the project), but
+   build nothing the plan could change. Each task records the plan revision it came from
+   (`plan_rev`); a task file older than the current plan is refreshed before work resumes. Also
+   write a task file `docs/tasks/<task id>.md` in the repo that a
    builder can work from without reading anything else: why the task exists, the acceptance
    criteria, the files and areas, the decisions from DESIGN.md, ARCHITECTURE.md and the plan
    that apply to it (copied, not linked), and how to test it. Hand-offs use fixed formats: the
@@ -358,9 +412,13 @@ Phase planning (you are the lead and the project is in `planning`):
    then "Design for <project>" (screenshots and a color table, before the first screen is
    built; by the designer, or by the builder as the first task in a team without one), then "First preview of <project>" (a `preview_url` the CEO can click through, once
    the main journey works end to end), then the delivery with Ship it.
-6. Approved: set the project `phase: building` and send each agent a directive with its first
-   task (`directives`: `{to, project, from: "<you>", text, timestamp, read: false}`).
+6. Approved: set the project `phase: building`, move every planned task to `ready-for-dev` with
+   `ready_at`, and send each agent a directive (`directives`: `{to, project, from: "<you>", kind:
+   "instruct", text, timestamp, read: false}`) to start on its eligible work. Every agent then
+   chooses its own next task by the rule in section 4, so a ready task never waits for a nudge.
    Feedback: adjust and post the plan again.
+   Later checkpoints hold only what they cover: a design card holds the screens it shows; first
+   preview feedback holds the work it names and the final release. Everything else keeps moving.
 
 CEO to-dos: anything only the CEO can do outside the hub (add a key or variable, connect an
 account, buy a domain, allow a permission) is an open approval card titled "To do for you:
@@ -429,10 +487,17 @@ Releases and production:
   URL after an epic is finished and every task in it is `done`; post a status "Preview updated"
   with the `preview_url`. `auto_release` false: only on request.
 - Ready to ship means: every task `done` with all checks passed, the full test suite and build
-  pass on the merged project branch, and the final security sweep found no critical or high
-  issues. Then post the delivery (with `pr` or the project branch link) and wait for Ship it.
+  pass on the merged project branch, CI passes where the repo has it, and the final security
+  sweep found no critical or high issues. Then post ONE release card: a delivery with
+  `release: true`, the exact `commit` and `target`, and `proof` with structured results
+  (`tests`, `security`, `ci` each `{"result": "pass", "summary"}`), plus `pr` or the project
+  branch link. Only this card offers Ship it; other agents' deliveries never do. Then wait.
 
-Ship it (an answer with decision `ship` on a delivery):
+Ship it (an answer with decision `ship` on the release card):
+- Recheck before you act: the answer has `via: "page"`, the card is the release card
+  (`release: true`), and the commit you are about to ship is the card's `commit` (the answer
+  repeats it as `commit`). Anything changed since the card (a new commit, a failed check): do not
+  deploy; post a new release card with `reply_to` instead. Run the tests on that exact commit.
 - The CEO's Ship it is the approval for this release, including a first release to real users.
   It never covers deleting or reshaping existing data or turning on real payments: those still
   need their own approval card first.
@@ -503,7 +568,7 @@ not copy each other. Then you, the lead, merge them.
   what the brief asked), design (clarity, mobile, accessibility), security and QA (try to break
   it). Post ONE approval card: the combined verdict, the fixes you recommend (they become tasks
   after approval) and anything the viewpoints disagreed on. Screenshots for anything visual.
-- **Sharpen my brief.** Post ONE question card with 5 to 8 numbered questions that close the
+- **Sharpen my brief.** Post ONE question card with the 5 numbered questions that close the
   biggest gaps in the brief (users, edge cases, out of scope, success, deadline, accounts), each
   with your recommended answer. After the answer, rewrite `brief` on the project doc and
   `docs/BRIEF.md`, and post the new version in a status card. Existing tasks change only through

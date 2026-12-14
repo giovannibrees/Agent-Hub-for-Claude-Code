@@ -40,6 +40,9 @@ function subscribe(path, key, query) {
   subscribe('tasks', 'tasks', (c) => c.limit(1000));
   subscribe('answers', 'unread', (c) => c.where('read', '==', false).limit(500));
   subscribe('personas', 'personas', (c) => c.limit(500));
+  subscribe('directives', 'directives', (c) => c.orderBy('timestamp', 'desc').limit(300));
+  // Which version of the rules this hub's agents read, to flag a hub that needs an update.
+  db.doc('config/protocol').get().then((d) => { rulesRev = d.exists ? String(d.data().revision || '') : null; render(); }).catch(() => {});
   // Phone alert level: agents read config/alerts before they push a notification.
   db.doc('config/alerts').onSnapshot((d) => {
     const lv = (d.exists && d.data().level) || 'important';

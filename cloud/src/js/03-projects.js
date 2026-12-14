@@ -94,7 +94,7 @@ const budgetDrafts = {};
 const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toFixed(2)}`;
 
 function projectSpent(p) {
-  return S.agents.filter((a) => a.project === p.name).reduce((t, a) => t + (Number(a.cost_usd) || 0), 0);
+  return S.agents.filter((a) => a.project === p.name).reduce((t, a) => t + agentCost(a), 0);
 }
 
 function costHtml(p) {
@@ -143,8 +143,8 @@ async function refreshCosts() {
 // One line per project: what is happening right now.
 function statusLine(p, tasks) {
   const ag = S.agents.filter((a) => a.project === p.name);
-  const running = ag.filter(isRunning).length;
-  const parts = [`${running} of ${ag.length} agent${ag.length === 1 ? '' : 's'} running`];
+  const running = ag.filter(isWorking).length;
+  const parts = [`${running} of ${ag.length} agent${ag.length === 1 ? '' : 's'} working`];
   const asleep = ag.filter(isAsleep).length;
   if (asleep) parts.push(`<strong>${asleep} asleep</strong>`);
   const doing = tasks.filter((t) => t.status === 'in-progress');
@@ -185,14 +185,14 @@ function renderProjects() {
         <div class="cards">
           <p><strong>In scope:</strong> ${arr(p.scope).map(esc).join('; ') || 'not set yet'}</p>
           ${arr(p.never).length ? `<p><strong>Never:</strong> ${arr(p.never).map(esc).join('; ')}</p>` : ''}
-          <ul class="tasks">${tasks.map((t) => `<li><span class="tid">${esc(t.id)}</span><span>${esc(t.title)}</span><span class="tstatus ${esc(t.status)}">${esc(label[t.status] || t.status)}${t.owner ? ` · ${esc(t.owner)}` : ''}${t.pending_owner ? ` → ${esc(t.pending_owner)}` : ''}${checksText(t)}</span>${githubHtml(t)}</li>`).join('')}</ul>
+          <ul class="tasks">${tasks.map((t) => `<li><span class="tid">${esc(t.id)}</span><span>${esc(t.title)}</span><span class="tstatus ${esc(t.status)}">${esc(label[t.status] || t.status)}${t.owner ? ` · ${esc(t.owner)}` : ''}${t.pending_owner ? ` → ${esc(t.pending_owner)}` : ''}${checksText(t)}${openBlockers(t).length ? ' · <strong>waits on a decision</strong>' : ''}${t.parked ? ' · parked' : ''}</span>${githubHtml(t)}</li>`).join('')}</ul>
         </div>
       </details>
       ${profilesHtml(p)}
       <div class="team-actions">
         <button type="button" class="btn" data-team="plan" data-project="${esc(p.name)}" title="The lead runs a round table with product, architecture, design and security viewpoints, then posts the plan with the options weighed">Planning session</button>
         <button type="button" class="btn" data-team="review" data-project="${esc(p.name)}" title="Product, design, security and QA viewpoints review the latest delivery, design or preview and post one combined verdict">Team review</button>
-        <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you 5 to 8 sharp questions, then rewrites the brief">Sharpen my brief</button>
+        <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you the 5 questions that matter most, then rewrites the brief">Sharpen my brief</button>
         <button type="button" class="btn" data-run-audit="${esc(p.name)}">Run code audit</button>
       </div>
       <p class="hint" id="pmsg-${esc(p.name)}" hidden></p>
@@ -224,26 +224,35 @@ function progressHtml(p) {
   const ag = S.agents.filter((a) => a.project === p.name);
   const byName = Object.fromEntries(ag.map((a) => [a.agent, a]));
   const steps = [];
-  const plan = items.filter((i) => /^plan\b/i.test(i.title || '') && ['approval', 'question'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const isGate = (i, key, re) => ['approval', 'question'].includes(i.type) && (i.checkpoint ? i.checkpoint === key : re.test(i.title || ''));
+  const plan = items.filter((i) => isGate(i, 'plan', /^plan\b/i)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
   const phase = p.phase || 'planning';
-  if (phase !== 'planning' || (plan && plan.answer && plan.answer.decision === 'approve')) {
-    steps.push({ state: 'done', text: `Plan approved${plan && plan.answer ? ` (${hhmm(plan.answer.at)})` : ''}` });
+  const planD = plan && plan.answer && plan.answer.decision;
+  if (planD === 'approve') {
+    steps.push({ state: 'done', text: `Plan approved by you${plan.answer.at ? ` (${hhmm(plan.answer.at)})` : ''}` });
   } else if (plan && plan.status === 'open') {
     steps.push({ state: 'you', text: 'Plan waiting for you in Needs you' });
+  } else if (!plan && p.size === 'quick') {
+    steps.push({ state: 'done', text: 'No plan card (quick fix)' });
+  } else if (!plan && phase !== 'planning') {
+    steps.push({ state: 'now', text: 'Plan: no plan card on record. Ask the lead to post it.' });
+  } else if (plan && planD && planD !== 'approve') {
+    steps.push({ state: 'now', text: `Plan: being reworked after your ${DECISION_LABEL[planD] ? DECISION_LABEL[planD].toLowerCase() : 'answer'}` });
   } else {
     const lead = byName[p.lead] || ag.find((a) => roleOf(a.agent) === 'lead');
     steps.push({ state: 'now', text: `Plan: the lead is writing it${lead && lead.doing ? ` (${lead.doing})` : ''}` });
   }
   const newApp = p.kind && p.kind !== 'other';
-  const gate = (re) => items.filter((i) => re.test(i.title || '') && ['approval', 'question'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const gate = (re, key) => items.filter((i) => isGate(i, key, re)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
   const gateStep = (g, label, todo) => {
     const d = g && g.answer && g.answer.decision;
-    if (d === 'approve' || d === 'auto' || (g && g.status === 'auto_resolved')) return { state: 'done', text: `${label} approved` };
+    if (d === 'approve') return { state: 'done', text: `${label} approved by you` };
+    if (d === 'auto' || (g && g.status === 'auto_resolved')) return { state: 'done', text: `${label}: proceeded on the agent's recommendation (no answer in 4 hours)` };
     if (g && g.status === 'open') return { state: 'you', text: `${label} waiting for you in Needs you` };
     if (g) return { state: 'now', text: `${label}: being reworked after your ${DECISION_LABEL[d] ? DECISION_LABEL[d].toLowerCase() : 'answer'}` };
     return newApp ? { state: 'todo', text: todo } : null;
   };
-  const design = gateStep(gate(/^design\b/i), 'Design', 'Design for you to approve');
+  const design = gateStep(gate(/^design\b/i, 'design'), 'Design', 'Design for you to approve');
   if (design) steps.push(design);
   for (const t of tasks) {
     const title = `${t.id} ${t.title || ''}`.trim();
@@ -261,9 +270,10 @@ function progressHtml(p) {
       continue;
     }
     const waits = arr(t.depends_on).filter((d) => { const dt = tasks.find((x) => x.id === d); return dt && dt.status !== 'done'; });
-    steps.push({ state: 'todo', text: `${title}${waits.length ? ` (after ${waits.join(', ')})` : ''}` });
+    const held = openBlockers(t).length ? ' (waits on your decision)' : '';
+    steps.push({ state: 'todo', text: `${title}${waits.length ? ` (after ${waits.join(', ')})` : ''}${held}` });
   }
-  const preview = gateStep(gate(/^preview\b|\bfirst preview\b/i), 'First preview', 'First preview link for you to try');
+  const preview = gateStep(gate(/^preview\b|\bfirst preview\b/i, 'preview'), 'First preview', 'First preview link for you to try');
   if (preview) steps.push(preview);
   const delivery = items.filter((i) => i.type === 'delivery').sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
   const ship = p.live_url ? ' and press Ship it' : '';
@@ -278,12 +288,24 @@ function progressHtml(p) {
   }
   const current = steps.findIndex((s) => s.state !== 'done');
   const stepNo = current === -1 ? steps.length : current + 1;
-  const running = ag.filter(isRunning).length;
   const asleep = ag.filter(isAsleep).length;
   const limited = ag.filter(isLimited).length;
   const need = items.filter((i) => i.needs_me && i.status === 'open' && !isSnoozed(i)).length;
   const icon = { done: '✓', now: '●', you: '!', todo: '○' };
-  const foot = [`${running} of ${ag.length} agents working`];
+  const foot = [`${ag.filter(isWorking).length} of ${ag.length} agents working`];
+  // Ready work nobody has picked up while its owner is free: lost work shows here even when every
+  // agent has a recent heartbeat. Planned pauses and budget stops are not counted.
+  if (!p.paused && !p.budget_paused) {
+    const busyFiles = new Set(tasks.filter((t) => t.status === 'in-progress').flatMap((t) => arr(t.files)));
+    const idle = tasks.filter((t) => taskEligible(t, tasks) && !arr(t.files).some((f) => busyFiles.has(f))).filter((t) => {
+      const o = byName[t.owner];
+      return !o || !(isWorking(o) && o.current_task);
+    }).sort((x, y) => ms(x.ready_at || x.updated_at) - ms(y.ready_at || y.updated_at));
+    if (idle.length) {
+      const t = idle[0]; const o = byName[t.owner];
+      foot.push(`<strong>${idle.length} ready, not picked up</strong> (oldest ${esc(t.id)}, ${esc(ago(t.ready_at || t.updated_at))}; ${o ? `${esc(t.owner)} ${esc(agentState(o).label.toLowerCase())}` : 'no owner'})`);
+    }
+  }
   if (asleep) foot.push(`<strong>${asleep} asleep</strong>`);
   if (limited) foot.push(`<strong>${limited} stopped on a usage limit</strong>`);
   foot.push(need ? `<strong>${need} need${need === 1 ? 's' : ''} you</strong>` : 'nothing needs you');
@@ -298,4 +320,20 @@ function renderProgress() {
   const list = S.projects.filter((p) => p.phase !== 'complete' || (p.live_url && !(p.live_check && p.live_check.ok))).sort((a, b) => PRIO_RANK[a.priority || 'P2'] - PRIO_RANK[b.priority || 'P2']);
   document.getElementById('progress-block').hidden = !list.length;
   document.getElementById('progress').innerHTML = list.map(progressHtml).join('');
+}
+
+// Task readiness, shared by the page and described in the protocol (section 4).
+function openBlockers(t) {
+  return arr(t.blocked_by).filter((b) => {
+    const id = b && typeof b === 'object' ? b.id : b;
+    const it = S.items.find((i) => i.id === id);
+    if (it) return it.needs_me && it.status === 'open';
+    return !(b && typeof b === 'object' && b.resolved);
+  });
+}
+function taskEligible(t, tasks) {
+  if (t.status !== 'ready-for-dev') return false;
+  const all = tasks || S.tasks;
+  const depsDone = arr(t.depends_on).every((d) => { const x = all.find((y) => y.id === d || y.id === `${t.project}--${d}`); return !x || x.status === 'done'; });
+  return depsDone && !openBlockers(t).length;
 }

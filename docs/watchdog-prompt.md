@@ -3,7 +3,13 @@
 A scheduled task that wakes agents which missed a wake-up. Agents rest between jobs and are woken
 when there is work, so this is only a safety net. Create it once from a Claude Code
 session: "Create a scheduled task named Agent Hub watchdog, once a day, a fresh session each time,
-no notifications, with the prompt in docs/watchdog-prompt.md (replace HUB_URL with my hub's URL)."
+no notifications, with the prompt in docs/watchdog-prompt.md (replace OVERVIEW_URL with my overview page's URL)."
+
+Recovery window: the hub page wakes an agent about a minute after you answer, and retries a failed
+wake twice. Agents wake each other on every handover and check for ready work before they rest.
+The watchdog is the safety net for the rest (a page closed before its wake went out, a crashed
+session): it runs once a day, so the longest a missed wake can wait is about a day. Run it more
+often (for example every 4 hours) if that is too long for you; each run is a short session.
 
 ## Prompt
 

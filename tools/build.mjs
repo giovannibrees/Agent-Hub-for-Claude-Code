@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = (f) => readFileSync(join(root, 'cloud/src', f), 'utf8');
-const js = readdirSync(join(root, 'cloud/src/js')).filter((f) => f.endsWith('.js')).sort().map((f) => src(`js/${f}`)).join('');
+import { createHash } from 'node:crypto';
+// The rules version: a short hash of the protocol and role cards, written into the page so it can
+// flag a hub whose stored rules are older than the page.
+const rulesRev = createHash('sha256').update(readFileSync(join(root, 'cloud/PROTOCOL.md'))).update(readFileSync(join(root, 'ROLES.md'))).digest('hex').slice(0, 10);
+const js = readdirSync(join(root, 'cloud/src/js')).filter((f) => f.endsWith('.js')).sort().map((f) => src(`js/${f}`)).join('').replace('RULES_REV_PLACEHOLDER', rulesRev);
 const out = `${src('head.html')}<style>\n${src('style.css')}</style>\n${src('body.html')}<script>\n${js}</script>\n`;
 const target = join(root, 'cloud/agent-hub.html');
 

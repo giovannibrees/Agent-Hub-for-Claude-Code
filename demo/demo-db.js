@@ -10,8 +10,10 @@
   const err = (code, message) => Object.assign(new Error(message), { code });
   // Tests (tests/run.mjs) set window.HUB_FAULTS to simulate failures and read window.HUB_CALLS.
   const faults = () => window.HUB_FAULTS || {};
-  const writeFault = () => {
+  const leases = {};
+  const writeFault = (path) => {
     const f = faults();
+    if (f.writeFailPath && path && path.startsWith(f.writeFailPath)) { delete f.writeFailPath; throw err('unavailable_simulated', 'simulated'); }
     if (f.writeOnce) { const c = f.writeOnce; delete f.writeOnce; throw err(c, 'simulated'); }
     if (f.write) throw err(f.write, 'simulated');
     return !!f.drop;
@@ -65,14 +67,21 @@
     return {
       id, path,
       get: async () => snapDoc(id, col(c).get(id)),
-      set: async (data) => { if (writeFault()) return; col(c).set(id, clone(data)); notify(); },
+      set: async (data) => { if (writeFault(path)) return; col(c).set(id, clone(data)); notify(); },
       update: async (data) => {
-        if (writeFault()) return;
+        if (writeFault(path)) return;
         const cur = col(c).get(id);
         if (!cur) throw err('invalid_argument', 'document does not exist');
         col(c).set(id, Object.assign(cur, clone(data))); notify();
       },
       delete: async () => { col(c).delete(id); notify(); },
+      // Short cooperative lease, like the real database's acquire.
+      acquire: async ({ holder, ttlMs }) => {
+        const now = Date.now(); const l = leases[path];
+        if (faults().lockBusy || (l && l.until > now && l.holder !== holder)) return { acquired: false, expiresAt: new Date((l && l.until) || now + 15000).toISOString() };
+        leases[path] = { holder, until: now + (ttlMs || 30000) };
+        return { acquired: true, version: 1, expiresAt: new Date(leases[path].until).toISOString(), holder };
+      },
       onSnapshot(next) {
         const l = { fire: () => next(snapDoc(id, col(c).get(id))) };
         listeners.push(l); setTimeout(l.fire, 0);

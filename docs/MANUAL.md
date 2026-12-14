@@ -25,6 +25,20 @@ every part of it.
 
 ## What's new
 
+- **Decisions that say what they hold up:** each card shows what waits on it and what continues
+  ("Today · T-7 waits · T-5 continues"). When every other path runs out, the card becomes
+  **Now · Last blocker** and moves to the top. Busy agents show "Working on T-5 · 1 decision
+  pending" instead of "Waiting on you", and the progress card names ready work nobody picked up.
+- **Agents keep working while they wait:** they pause only the steps a decision holds up, pick the
+  next eligible task themselves, and check for ready work before they rest.
+- **Safer answers and releases:** one decision per card version (two devices or an agent's
+  four-hour default cannot both decide it), a card that changed after your click is not answered,
+  and a half-saved answer is rolled back. **Ship it** appears only on the lead's final release
+  card for one commit with every check passed; failed or pending evidence never counts.
+- **Two-way messages:** Message an agent as Ask, Instruct or Pause and follow it from Queued to
+  Picked up to Replied. A wake that fails shows with a Retry button.
+- **Spend that never goes down:** a fresh session keeps the cost of the sessions before it.
+- **Rules version check:** the hub warns when its stored rules are older than the page.
 - **Lower cost while agents wait:** agents rest instead of checking in every hour, and the hub
   page wakes them when you answer. Several quick answers wake an agent once, not once per answer.
   The watchdog runs once a day as a safety net.
@@ -698,7 +712,7 @@ scheduled task from docs/watchdog-prompt.md".
 | Answers do not save | The page shows "Not saved" on the card and an **Allow saving** banner. Click it and allow the page's database, then answer again. |
 | No **Start in the cloud** button | The page was published without the Claude Code connector, or you turned it off in the page's Permissions menu. Paste the start lines instead. |
 | "Your organization does not allow starting sessions from a page" | Use **Copy start request** on the project card and paste it into a Claude Code session you start yourself. |
-| Your answer did not reach the agent | Agents read answers on their next loop check, usually within minutes. If the agent stopped, the lead takes the answer over within 30 minutes. |
+| Your answer did not reach the agent | The page wakes the agent within about a minute. If that wake fails, the agent's row says "Couldn't wake" with a **Retry** button, and the page retries twice by itself. If the page was closed before the wake went out, the daily watchdog wakes the agent the next morning (07:21 Lisbon by default): that is the longest an answer can wait. |
 | An agent asked you in its own chat | Tell it: "Use the hub for questions." The protocol says the hub is the only channel. |
 | A UI card has no screenshot | The card shows a warning. Click **More info** and ask for the screenshot. |
 | The page says it needs its database | Open the link on claude.ai while signed in. |

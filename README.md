@@ -186,13 +186,16 @@ flowchart LR
     A[Builder<br/>tests, build, lint] --> B[Reviewer<br/>code]
     A --> C[Security<br/>if logins, money, data]
     B & C -->|pass| D[QA<br/>in a real browser]
-    D -->|pass| E[Lead marks done]
+    D -->|pass| E[Builder merges,<br/>tests the merge,<br/>marks done]
+    E --> F[Lead audits]
     B & C & D -.->|fail + findings| A
 ```
 
-The builder cannot mark its own work done, and no agent can check its own work. A failed check
-goes back to the same builder with the file, the line and what goes wrong. After 5 rounds on one
-task the lead asks you. Before delivery, security sweeps the whole codebase once.
+No agent checks its own work, and a task only becomes done after every required check passed by
+another agent. Then its builder merges it into the project branch, runs the full tests on the
+merged result and marks it done; the lead audits merged work and reopens anything that is off. A
+failed check goes back to the same builder with the file, the line and what goes wrong. After 5
+rounds on one task the lead asks you. Before delivery, security sweeps the whole codebase once.
 
 ---
 
@@ -260,9 +263,11 @@ Nothing changes until you approve, except critical security holes, which are fix
 
   ![Message all leads panel](docs/img/broadcast.png)
 
-- **Automatic releases, with exceptions.** When every task is done and every check passed, the lead
-  releases on its own. The first release to real users, database changes that delete or reshape
-  data, and anything with payments always ask you first.
+- **Automatic previews, production only on Ship it.** When an epic's tasks are done and checked,
+  the lead updates a preview link for you to click through. Production changes only when you press
+  **Ship it** on the lead's final release card, which names the exact commit and shows the passed
+  tests, checks and security sweep. Deleting or reshaping data and real payments always need
+  their own approval first.
 - **Lessons carried forward.** After each project the lead saves up to 5 one-line lessons and
   reads them when it plans the next one.
 - **Two AI companies checking each other.** Claude leads and builds; OpenAI's Codex reviews every
@@ -311,9 +316,17 @@ Before we shipped this version, we pointed Agent Hub at its own code. Real agent
   line). It was fixed before release. That is the point of the checks: no fix is trusted until an
   agent other than the one who made it has tested it.
 
-The full reports the agents wrote are on the
-[selftest branch](https://github.com/giovannibrees/Agent-Hub-for-Claude-Code/tree/selftest/docs): code
-audits in `docs/audits/`, user tests with screenshots in `docs/user-tests/`.
+The agents' full self-test reports are not part of this repository; the findings above are the
+summary.
+
+---
+
+## Where the ideas come from
+
+Agent Hub adapts BMad Method's approach to sizing work, planning with specialists and writing
+testable stories (github.com/bmad-code-org/BMAD-METHOD). The lead translates your brief into tasks.
+The hub coordinates agents, collects decisions and records evidence. You can use these workflows
+without installing BMad.
 
 ---
 
@@ -327,11 +340,17 @@ Set up the Agent Hub from https://github.com/giovannibrees/Agent-Hub-for-Claude-
 2. Replace HUB_URL_PLACEHOLDER in the page with the artifact's own URL and publish it again to the same URL.
 3. Store the text of cloud/PROTOCOL.md in the artifact's database: collection "config", doc "protocol", field "text".
 4. Store the text of ROLES.md the same way: collection "config", doc "roles", field "text".
+   Also store a field "revision" in both docs with the rules version this page shows (its PAGE_RULES_REV value).
 5. Create a routine named "Agent Hub alert" with no schedule, a fresh session per run and push and email notifications on. Its prompt: relay the appended message as the final answer, plus a link to the hub, without using tools. Store its trigger id in the database: collection "config", doc "alert-relay", field "trigger_id".
-Then give me the link.
+6. Publish cloud/overview.html as a second artifact with the db capability (the overview of all my project hubs). In the hub's database set collection "config", doc "overview" to {"url": <overview url>, "hub_url": <hub url>}.
+7. Create the "Agent Hub watchdog" scheduled task from docs/watchdog-prompt.md (once a day, a fresh session each time), with OVERVIEW_URL replaced by the overview's URL. Run it once and check it ends with "nothing to wake".
+8. Optional: create the daily summary from docs/daily-summary-prompt.md.
+Then give me both links.
 ```
 
-You get a private link. Bookmark it, and add it to your phone's home screen.
+You get two private links: the hub for your first project, and the overview of all your projects.
+Bookmark both, and add the overview to your phone's home screen. Every new project gets its own
+hub, linked from the overview.
 
 **2. Add a project.** Click **Add project**, pick a team and paste your brief, or let **Help me write the brief** write it from five short questions. You get one start
 line per agent.
@@ -345,7 +364,8 @@ Prefer your own machine? Open a Claude Code session per agent, switch it to auto
 its start line.
 
 The lead posts the plan to **Needs you** within minutes. Approve it and the team starts building.
-For the next project, click **Add project** again. One hub serves all of them.
+For the next project, click **Add project** again: you get a request to paste into Claude Code,
+which creates that project's own hub and adds it to the overview.
 
 ---
 

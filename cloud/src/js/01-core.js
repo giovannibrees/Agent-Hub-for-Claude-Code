@@ -23,7 +23,7 @@ function useCap(name) {
   if (window.HUB_DEMO) return window.HUB_DEMO.use(name);
   return window.claude && window.claude.use ? window.claude.use(name) : Promise.resolve(null);
 }
-const S = { items: [], agents: [], projects: [], tasks: [], unread: [], personas: [] };
+const S = { items: [], agents: [], projects: [], tasks: [], unread: [], personas: [], directives: [] };
 // Delete buttons armed by a first click (key -> time); a second click within 5 seconds deletes.
 const armed = {};
 const isArmed = (key) => armed[key] && Date.now() - armed[key] < 5000;
@@ -83,3 +83,16 @@ function violations(it) {
   return v;
 }
 
+
+// A short fingerprint of what a card asks, so an answer is tied to the exact version shown.
+function cardSig(it) {
+  const s = JSON.stringify([it.title || '', arr(it.bullets), it.recommendation || '', arr(it.recommendations), it.commit || '', it.revision || '']);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return String(h >>> 0);
+}
+const URGENCY_RANK = { now: 0, today: 1, info: 2 };
+// Version of the hub rules this page was built with (tools/build.mjs fills it in).
+const PAGE_RULES_REV = 'RULES_REV_PLACEHOLDER';
+// One id per open page, used as the holder of short card locks.
+const PAGE_ID = Math.random().toString(36).slice(2, 10);

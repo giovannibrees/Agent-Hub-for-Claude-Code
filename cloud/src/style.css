@@ -365,3 +365,14 @@ body.focus .board { grid-template-columns: minmax(0, 1fr); }
   .tile span { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Decision cards: what a card holds up and what continues */
+.blocks { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--sunk); font-weight: 600; }
+.blocks .hint { font-weight: 400; }
+/* Messages to an agent and where each one is */
+.thread { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; font-size: 15px; }
+.thread li { overflow-wrap: anywhere; }
+.thread .reply { color: var(--muted); }
+.msg-kind { flex: 0 0 auto; }
+.wake-err { font-size: 15px; }
+.wake-err .link { color: inherit; text-decoration: underline; }

@@ -10,6 +10,16 @@ function isRunning(a) {
   return a.state !== 'delivered' && !!a.next_check_at && ms(a.next_check_at) + 10 * 60000 > Date.now();
 }
 
+// Working: busy right now (seen in the last 30 minutes and not resting). Running counts use this;
+// isRunning above means the session is alive and decides whether a start button shows.
+function isWorking(a) { return a.state !== 'stopped' && a.state !== 'resting' && a.state !== 'delivered' && Date.now() - ms(a.last_seen) < STALE_MIN * 60000; }
+// Cost of an agent across every session it has had: earlier sessions are kept in sessions_cost
+// when a fresh session replaces one, so spend never goes down.
+function agentCost(a) {
+  const prior = Object.entries(a.sessions_cost || {}).filter(([k]) => k !== a.session_id).reduce((t, [, v]) => t + (Number(v) || 0), 0);
+  return prior + (Number(a.cost_usd) || 0);
+}
+
 // ---------- one-click start: cloud sessions through the Claude Code connector ----------
 const CC = 'Claude Code Remote';
 let mcp = null;
@@ -173,7 +183,12 @@ async function startAgent(agent) {
     const id = (pl.ccr && pl.ccr.id) || pl.id || pl.session_id;
     if (!id) throw { code: 'tool_error', message: 'it did not return a session' };
     const rec = { session_id: id, session_url: `https://claude.ai/code/${id}`, started_at: new Date().toISOString(), state: 'started', fresh_next: false };
-    if (a.session_id && a.session_id !== id) rec.previous_session_id = a.session_id;
+    if (a.session_id && a.session_id !== id) {
+      // Keep what the old session cost, so the project's spend stays cumulative.
+      rec.previous_session_id = a.session_id;
+      rec.sessions_cost = Object.assign({}, a.sessions_cost || {}, { [a.session_id]: Number(a.cost_usd) || 0 });
+      rec.cost_usd = 0;
+    }
     try { await db.doc(`agents/${agent}`).update(rec); } catch (x) { await db.doc(`agents/${agent}`).set(Object.assign({ agent, project: a.project || '', role }, rec)); }
   } catch (e) {
     startErr[agent] = startMessage(e);
@@ -202,14 +217,17 @@ async function fillEnvPicker() {
 
 // One plain-words state per agent, for the problems view.
 function agentState(a, waitingOnYou) {
+  const pending = typeof waitingOnYou === 'number' ? waitingOnYou : (waitingOnYou ? 1 : 0);
+  const decisions = pending ? ` · ${pending} decision${pending === 1 ? '' : 's'} pending` : '';
   if (a.state === 'stopped') return { key: 'stopped', label: 'Stopped' };
   if (a.state === 'delivered' && !(Date.now() - ms(a.last_seen) < STALE_MIN * 60000)) return { key: 'done', label: 'Done' };
   if (neverCheckedIn(a)) return { key: 'stalled', label: 'Never started' };
   if (isAsleep(a)) return { key: 'stalled', label: 'Stalled' };
   if (isLimited(a)) return { key: 'stalled', label: 'Usage limit' };
-  if (waitingOnYou) return { key: 'you', label: 'Waiting on you' };
+  // Busy beats waiting: a builder on T-5 with a card about T-7 is working, with a decision pending.
+  if (isWorking(a)) return { key: 'working', label: `Working${a.current_task ? ` on ${a.current_task}` : ''}${decisions}` };
+  if (pending) return { key: 'you', label: 'Waiting on you' };
   if (!a.last_seen && !a.started_at) return { key: 'idle', label: 'Not started' };
-  if (Date.now() - ms(a.last_seen) < STALE_MIN * 60000) return { key: 'working', label: 'Working' };
   if (a.next_check_at && ms(a.next_check_at) > Date.now()) return { key: 'resting', label: `Resting until ${hhmm(a.next_check_at)}` };
   if (a.state === 'resting') return { key: 'resting', label: a.fresh_next ? 'Resting (fresh session on next wake)' : 'Resting until there is work' };
   return { key: 'idle', label: 'Idle' };
@@ -217,19 +235,21 @@ function agentState(a, waitingOnYou) {
 
 function renderAgents() {
   const el = document.getElementById('agents');
-  document.getElementById('agents-count').textContent = S.agents.length ? `${S.agents.filter(isRunning).length} of ${S.agents.length} running` : '';
+  document.getElementById('agents-count').textContent = S.agents.length ? `${S.agents.filter(isWorking).length} of ${S.agents.length} working` : '';
   if (!S.agents.length) return;
-  const openBy = new Set(S.items.filter((i) => i.needs_me && i.status === 'open').map((i) => i.agent));
+  const openN = {};
+  for (const i of S.items) if (i.needs_me && i.status === 'open') openN[i.agent] = (openN[i.agent] || 0) + 1;
   // Summary line: problems first, so a stalled agent is visible at a glance.
   const counts = {};
-  for (const a of S.agents) { const k = agentState(a, openBy.has(a.agent)).key; counts[k] = (counts[k] || 0) + 1; }
+  for (const a of S.agents) { const k = agentState(a, openN[a.agent] || 0).key; counts[k] = (counts[k] || 0) + 1; }
   const order = [['stalled', 'stalled'], ['you', 'waiting on you'], ['working', 'working'], ['resting', 'resting'], ['idle', 'idle'], ['stopped', 'stopped'], ['done', 'done']];
   const summary = order.filter(([k]) => counts[k]).map(([k, l]) => `<span class="st st-${k}">${counts[k]} ${l}</span>`).join('');
   const sumEl = document.getElementById('agents-summary');
   if (sumEl) sumEl.innerHTML = summary;
   el.innerHTML = S.agents.slice().sort((a, b) => String(a.agent).localeCompare(String(b.agent))).map((a) => {
     const running = isRunning(a);
-    const waiting = openBy.has(a.agent);
+    const st = agentState(a, openN[a.agent] || 0);
+    const waiting = st.key === 'you';
     const when = running ? ago(a.last_seen) : ms(a.last_seen) ? `idle, ${ago(a.last_seen)}` : 'not started';
     const sub = `${esc(a.project || '')}${a.role ? ` · ${esc(a.role)}` : ''}${a.current_task ? ` · ${esc(a.current_task)}` : ''}`;
     const pending = S.unread.filter((x) => x.agent === a.agent).length;
@@ -238,7 +258,7 @@ function renderAgents() {
       : a.state === 'delivered' && !running ? '<p>Delivered</p>'
       : a.last_status_title ? `<p title="${esc(a.last_status_title)}">${esc(a.last_status_title)}</p>` : '';
     const open = Object.prototype.hasOwnProperty.call(msgDrafts, a.agent);
-    const st = agentState(a, waiting);
+    const wakeLine = wakeErr[a.agent] ? `<div class="error wake-err" role="alert">Couldn't wake ${esc(a.agent)} (${esc(wakeErr[a.agent])}). <button class="link" data-rewake="${esc(a.agent)}">Retry</button></div>` : '';
     const nudge = st.key === 'stalled' && !isLimited(a) && a.session_id && triggerOn && mcp
       ? `<div class="agent-links">${nudged[a.agent] ? '<span class="hint" role="status">Nudged</span>' : `<button class="link" data-nudge="${esc(a.agent)}">Nudge</button>`}</div>` : '';
     return `<div class="agent st-row-${st.key}">
@@ -246,11 +266,23 @@ function renderAgents() {
         <button class="agent-name" data-filter-agent="${esc(a.agent)}" title="Show only this agent">${esc(a.agent)}</button>
         <span class="agent-when">${when}</span></div>
       <p><span class="st st-${st.key}">${esc(st.label)}</span> ${sub}</p>${third}
-      ${nudge}
+      ${nudge}${wakeLine}
+      ${threadHtml(a)}
       ${cloudHtml(a, running)}
-      ${open ? `<div class="row"><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="Message to ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`
+      ${open ? `<div class="row"><select class="msg-kind" data-msg-kind="${esc(a.agent)}" aria-label="Kind of message">${[['ask', 'Ask'], ['instruct', 'Instruct'], ['pause', 'Pause']].map(([v, l]) => `<option value="${v}"${(msgKind[a.agent] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="${{ ask: 'Ask', instruct: 'Instruct', pause: 'What to pause' }[msgKind[a.agent] || 'ask']} ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`
         : `<div><button class="link" data-msg-open="${esc(a.agent)}">Message</button></div>`}
     </div>`;
   }).join('');
 }
 
+
+// The CEO's last messages to an agent with where each one is: Queued, Picked up or Replied.
+const KIND_WORD = { ask: 'Ask', instruct: 'Instruct', pause: 'Pause' };
+function threadHtml(a) {
+  const mine = arr(S.directives).filter((d) => d.to === a.agent && d.from === 'ceo').sort((x, y) => ms(y.timestamp) - ms(x.timestamp)).slice(0, 3);
+  if (!mine.length) return '';
+  return `<ul class="thread">${mine.map((d) => {
+    const st = d.reply ? 'Replied' : d.read ? 'Picked up' : wakeErr[a.agent] ? "Couldn't wake" : 'Queued';
+    return `<li><span class="st st-${d.reply ? 'working' : d.read ? 'resting' : wakeErr[a.agent] ? 'stalled' : 'idle'}">${esc(st)}</span> <span class="hint">${esc(KIND_WORD[d.kind] || 'Instruct')} · ${esc(ago(d.timestamp))}</span><br>${esc(d.text)}${d.reply ? `<br><span class="reply">${esc(a.agent)}: ${esc(d.reply)}</span>` : ''}</li>`;
+  }).join('')}</ul>`;
+}

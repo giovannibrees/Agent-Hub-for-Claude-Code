@@ -37,6 +37,7 @@ const DATA = {
   items: [
     { id: 'i1', timestamp: iso(22), agent: 'lead-gym-app', project: 'gym-app', type: 'question', title: 'Payments before we build checkout', priority: 'high', status: 'open', needs_me: true, reversible: false,
       bullets: ['1. Stripe or Mollie for card payments?', '2. Start with monthly plans only, or monthly and yearly?', '3. Free trial: 7 or 14 days?'],
+      blocks: ['T-7'], continues: ['T-5', 'T-6'], if_no_answer: 'Checkout (T-7) waits; the class form and reminder emails keep going.',
       recommendation: '1: Stripe; 2: Monthly only; 3: 14 days', recommendations: ['Stripe: best docs, works in all your markets', 'Monthly only, add yearly after launch', '14 days: matches the gyms you interviewed'] },
     { id: 'i2', timestamp: iso(48), agent: 'designer-client-portal', project: 'client-portal', type: 'approval', title: 'Client dashboard layout and colors', priority: 'normal', status: 'open', needs_me: true, reversible: true,
       auto_proceed_at: new Date(now + 3.2 * 3600e3).toISOString(), bullets: ['Three counters on top: projects, invoices due, messages', 'Orange only for money actions (Pay invoice)', 'Left menu, five items, no submenus'],
@@ -48,7 +49,8 @@ const DATA = {
       recommendation: 'Approve the 4 fixes; 9 smaller findings are parked as ideas' },
     { id: 'i4', timestamp: iso(70), agent: 'lead-gym-app', project: 'gym-app', type: 'delivery', title: 'Booking flow released to staging', priority: 'normal', status: 'open', needs_me: false,
       bullets: ['Members book and cancel classes', 'Class capacity enforced, no double bookings', 'Code, security and QA checks passed'],
-      links: ['https://staging.gym-app.example'], verification: ['npm test: 84 passed', 'e2e: 12 journeys passed on phone and desktop', 'security sweep: 0 critical, 0 high'] },
+      links: ['https://staging.gym-app.example'], verification: ['npm test: 84 passed', 'e2e: 12 journeys passed on phone and desktop', 'security sweep: 0 critical, 0 high'],
+      release: true, commit: '4f2c9a1e7b', target: 'book.fitclub.example', proof: { tests: { result: 'pass', summary: 'npm test: 84 passed' }, security: { result: 'pass', summary: '0 critical, 0 high' }, ci: { result: 'pass' } } },
     { id: 'i5', timestamp: iso(18), agent: 'usertest-gym-app', project: 'gym-app', type: 'status', title: 'User test: Maria (68, phone, 200% zoom) on booking a class', priority: 'normal', status: 'info', needs_me: false,
       bullets: ['Booked a class in 6 taps; found the Book button easily', 'Bug: time picker too small to tap at 200% zoom', 'Confusing: "Waitlist" shown although the class has spots', 'Fix task T-9 created by the lead'], attachments: [IMG('maria-booking-200.png')] },
     { id: 'i6', timestamp: iso(40), agent: 'lead-gym-app', project: 'gym-app', type: 'audit', title: 'builder-2 stalled on T-6 for 2 hours', priority: 'high', status: 'info', needs_me: false,
@@ -84,6 +86,17 @@ DATA.items.push({ id: 'i20', timestamp: iso(200), agent: 'lead-landing-v2', proj
   bullets: ['Yearly saves 20%', 'Most visitors compare monthly'], recommendation: 'Show monthly first, yearly as a toggle', snoozed_until: tomorrow9.toISOString() });
 DATA.items.push({ id: 'i21', timestamp: iso(60 * 24 * 5), agent: 'builder-client-portal', project: 'client-portal', type: 'delivery', title: 'Login and password reset', priority: 'normal', status: 'open', needs_me: false,
   bullets: ['Email and password login', 'Reset link valid 1 hour', 'Locked after 5 failed tries'], links: ['https://pr-2.client-portal.example.com'], verification: ['npm test: 64 passed'] });
+// Plan cards the CEO approved, so the progress card shows real checkpoints.
+DATA.items.push({ id: 'i31', timestamp: iso(60 * 50), agent: 'lead-gym-app', project: 'gym-app', type: 'approval', checkpoint: 'plan', title: 'Plan for gym-app', priority: 'normal', status: 'answered', needs_me: false,
+  bullets: ['3 epics, 8 tasks', 'Payments decided before checkout'], recommendation: 'Approve and start building', reversible: false, answer: { decision: 'approve', at: iso(60 * 49) } });
+DATA.items.push({ id: 'i32', timestamp: iso(60 * 20), agent: 'lead-client-portal', project: 'client-portal', type: 'approval', checkpoint: 'plan', title: 'Plan for client-portal', priority: 'normal', status: 'answered', needs_me: false,
+  bullets: ['2 epics, 2 tasks to start'], recommendation: 'Approve and start building', reversible: false, answer: { decision: 'approve', at: iso(60 * 19) } });
+// Checkout waits on the payments decision; the builder keeps working on T-5 meanwhile.
+DATA.tasks.forEach((t) => { if (t.id === 'T-7') t.blocked_by = [{ type: 'decision', id: 'i1', note: 'payment provider' }]; });
+DATA.agents.forEach((a) => { if (a.agent === 'builder-gym-app') a.current_task = 'T-5'; if (a.agent === 'builder-2-gym-app') a.current_task = 'T-6'; });
+// A question the CEO asked a builder, answered in place.
+DATA.directives = [{ id: 'd1', to: 'builder-gym-app', project: 'gym-app', from: 'ceo', via: 'page', kind: 'ask', text: 'Why does the class form need 24 hours notice?', timestamp: iso(30), read: true, picked_up_at: iso(28),
+  reply: 'Gyms told us they plan trainers a day ahead; the lead can lower it to 2 hours if you prefer.', replied_at: iso(27) }];
 const DOING = { 'builder-gym-app': 'writing tests for the class form', 'builder-2-gym-app': 'sending reminder emails through the provider', 'lead-landing-v2': 'reading the brief and past lessons' };
 DATA.agents.forEach((a) => { if (DOING[a.agent]) a.doing = DOING[a.agent]; });
 DATA.config = [{ id: 'alerts', level: 'important' }];

@@ -25,10 +25,12 @@ npm run build      # rebuilds cloud/agent-hub.html and the demo page
 npm test           # fails if the built page is out of date, then runs the browser tests
 ```
 
-Edit `cloud/src/`, never `cloud/agent-hub.html` directly. `npm test` runs 20 browser checks
-against the demo's in-memory database: saving and its failures, Undo, Snooze, attachments, hidden
-characters, search, one-click start, costs and budget, usage limits, the brief helper and the
-layout at phone width and 200% zoom, in light and dark. Every change must pass them.
+Edit `cloud/src/`, never `cloud/agent-hub.html` directly. `npm test` runs the browser checks in
+`tests/run.mjs` (59 at the time of writing) against the demo's in-memory database: saving and its
+failures, one decision per card version, Undo, Snooze, attachments, hidden characters, search,
+Ship it only on a passing release card, wakes and their retries, messages, one-click start,
+cumulative costs and budget, usage limits, the brief helper, task readiness and the layout at
+phone width and 200% zoom, in light and dark. Every change must pass them.
 
 In a Claude Code cloud session Chromium is already installed. Elsewhere, run
 `npx playwright install chromium` once.

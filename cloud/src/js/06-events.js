@@ -46,6 +46,7 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.filterAgent) { filters.agent = filters.agent === t.dataset.filterAgent ? '' : t.dataset.filterAgent; saveFilters(); render(); return; }
   if (t.dataset.msgOpen) { msgDrafts[t.dataset.msgOpen] = ''; render(); const i = document.querySelector(`[data-msg-input="${CSS.escape(t.dataset.msgOpen)}"]`); if (i) i.focus(); return; }
   if (t.dataset.msgSend) { sendMessage(t.dataset.msgSend, t); return; }
+  if (t.dataset.rewake) { wakeTries[t.dataset.rewake] = 0; wakeAgent(t.dataset.rewake, true); return; }
   if (t.dataset.jump) { const el = document.getElementById(t.dataset.jump); if (el) { const d = el.querySelector('details'); if (d) d.open = true; el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } return; }
   if (t.id === 'bc-toggle') { const p = document.getElementById('bc-panel'); p.hidden = !p.hidden; document.getElementById('add-panel').hidden = true; if (!p.hidden) document.getElementById('bc-text').focus(); return; }
   if (t.id === 'bc-cancel') { document.getElementById('bc-panel').hidden = true; return; }
@@ -87,7 +88,7 @@ document.addEventListener('click', async (e) => {
     const ask = {
       plan: ['Planning session', 'Run a planning session (protocol section 10): a round table of product, architecture, design and security viewpoints on the brief, then post the plan card with the options weighed and why you chose one.'],
       review: ['Team review', 'Run a team review (protocol section 10) of the latest delivery, design or preview: product, design, security and QA viewpoints, then one approval card with the combined verdict and the fixes you recommend.'],
-      brief: ['Sharpen my brief', 'Sharpen the brief (protocol section 10): post ONE question card with 5 to 8 numbered questions about users, edge cases, scope and success, each with your recommended answer. After the answer, rewrite the brief and show the new version in a status card.'],
+      brief: ['Sharpen my brief', 'Sharpen the brief (protocol section 10): post ONE question card with the 5 numbered questions that matter most (users, edge cases, scope, success), each with your recommended answer. After the answer, rewrite the brief and show the new version in a status card.'],
     }[t.dataset.team];
     t.disabled = true;
     try { const to = await directProject(project, 'lead', ask[1]); projectMsg(project, `${ask[0]} requested from ${to}.`); }
@@ -175,6 +176,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'env-pick') { try { localStorage.setItem('hub-env', e.target.value); } catch (x) { /* storage blocked */ } return; }
   const t = e.target;
   if (t.dataset && t.dataset.pf && t.tagName === 'SELECT') (pfDrafts[t.dataset.pf] = pfDrafts[t.dataset.pf] || {})[t.dataset.field] = t.value;
+  if (t.dataset && t.dataset.msgKind) { msgKind[t.dataset.msgKind] = t.value; render(); }
 });
 
 document.addEventListener('input', (e) => {

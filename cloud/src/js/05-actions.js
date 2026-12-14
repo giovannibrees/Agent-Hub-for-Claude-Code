@@ -16,13 +16,16 @@ const UNDO_MS = window.HUB_UNDO_MS || 5000; // tests shorten it
 const pendingAct = {};
 function queueAct(id, action, text) {
   if (pendingAct[id] || saving[id] || uploading[id]) return;
-  const timer = setTimeout(() => { delete pendingAct[id]; act(id, action, text); }, UNDO_MS);
-  pendingAct[id] = { action, text, timer };
+  // Remember the exact card shown at the click: a card that changes before the save is not answered.
+  const shown = S.items.find((i) => i.id === id);
+  const sig = shown ? cardSig(shown) : null;
+  const timer = setTimeout(() => { delete pendingAct[id]; act(id, action, text, sig); }, UNDO_MS);
+  pendingAct[id] = { action, text, timer, sig };
   render();
 }
 function undoAct(id) { const p = pendingAct[id]; if (!p) return; clearTimeout(p.timer); delete pendingAct[id]; render(); }
 // Leaving the page sends what is still waiting rather than dropping it.
-addEventListener('pagehide', () => { for (const [id, p] of Object.entries(pendingAct)) { clearTimeout(p.timer); delete pendingAct[id]; act(id, p.action, p.text); } });
+addEventListener('pagehide', () => { for (const [id, p] of Object.entries(pendingAct)) { clearTimeout(p.timer); delete pendingAct[id]; act(id, p.action, p.text, p.sig); } });
 
 function isSnoozed(it) { return !!(it.snoozed_until && ms(it.snoozed_until) > Date.now()); }
 function snoozeTime(choice) {
@@ -69,6 +72,11 @@ function saveMessage(e) {
   if (code === 'quota_exceeded') return 'The hub database is full. Delete old items at the bottom of the page, then try again.';
   if (NO_SAVE.includes(code)) { showPermBanner(); return `Not saved: this page may not save to its database (${code}). Use "Allow saving" at the top, then try again.`; }
   if (code === 'not_saved') return 'Not saved: the database did not keep your answer. Reload the page and try again.';
+  if (code === 'busy') return 'Not saved: this card is being answered right now (another device or the agent). Wait a moment, then reload.';
+  if (code === 'already_decided') return 'Not saved: this card was already decided (on another device or by the agent). Nothing changed.';
+  if (code === 'changed') return 'Not saved: the card changed after you clicked. Read the new version, then answer again.';
+  if (code === 'replaced') return 'Not saved: a newer version of this card exists. Answer that one.';
+  if (code === 'not_shippable') return `Not shipped: ${(e && e.message) || 'the release is not ready'}.`;
   return `Not saved (${code}). Try again.`;
 }
 
@@ -84,26 +92,45 @@ async function write(fn) {
 // empty session instead.) Best effort: the agent's next check picks the work up anyway.
 // One wake per agent per two minutes: the agent reads every unread answer and directive when it
 // runs, so several quick answers become one run instead of several.
+// The gap starts only after a wake went through; a failed wake stays visible and is retried (up
+// to 3 tries), and a Retry button wakes again at once.
 const WAKE_GAP_MS = 2 * 60000;
 const lastWake = {};
+const wakeErr = {};
+const wakeTries = {};
+const wakeBusy = {};
 async function wakeAgent(name, force) {
   const a = S.agents.find((x) => x.agent === name);
-  if (!triggerOn || !mcp || !a || !a.session_id) return;
+  if (!triggerOn || !mcp || !a || !a.session_id) return false;
   const now = Date.now();
-  if (!force && ((lastWake[name] && now - lastWake[name] < WAKE_GAP_MS) || (a.wake_at && now - ms(a.wake_at) < WAKE_GAP_MS))) return;
-  lastWake[name] = now;
-  // An agent that handed over (fresh_next) gets a new session that starts from its memory doc,
-  // instead of reloading a long transcript on every wake.
-  if (a.fresh_next) { await startAgent(name); return; }
+  if (wakeBusy[name]) return true;
+  if (!force && ((lastWake[name] && now - lastWake[name] < WAKE_GAP_MS) || (a.wake_at && now - ms(a.wake_at) < WAKE_GAP_MS && !a.wake_error))) return true;
+  wakeBusy[name] = true;
   try {
-    await mcp.callTool(CC, 'create_trigger', { name: `Wake ${a.agent}`, persistent_session_id: a.session_id, initiation: 'human_request',
-      run_once_at: new Date(now + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      prompt: 'Agent Hub: the CEO answered or sent you work. Run your next loop iteration now.' });
-    if (db) { try { await db.doc(`agents/${name}`).update({ wake_at: new Date(now).toISOString() }); } catch (x) { /* best effort */ } }
-  } catch (e) { /* the agent's own next check reads it */ }
+    // An agent that handed over (fresh_next) gets a new session that starts from its memory doc,
+    // instead of reloading a long transcript on every wake.
+    if (a.fresh_next) {
+      await startAgent(name);
+      if (startErr[name]) throw { code: 'start_failed', message: startErr[name] };
+    } else {
+      await mcp.callTool(CC, 'create_trigger', { name: `Wake ${a.agent}`, persistent_session_id: a.session_id, initiation: 'human_request',
+        run_once_at: new Date(now + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        prompt: 'Agent Hub: the CEO answered or sent you work. Run your next loop iteration now.' });
+    }
+    lastWake[name] = Date.now(); delete wakeErr[name]; wakeTries[name] = 0;
+    if (db) { try { await db.doc(`agents/${name}`).update({ wake_at: new Date().toISOString(), wake_error: null }); } catch (x) { /* best effort */ } }
+    return true;
+  } catch (e) {
+    wakeErr[name] = (e && (e.code || e.message)) || 'error';
+    wakeTries[name] = (wakeTries[name] || 0) + 1;
+    if (db) { try { await db.doc(`agents/${name}`).update({ wake_failed_at: new Date().toISOString(), wake_error: wakeErr[name] }); } catch (x) { /* best effort */ } }
+    if (wakeTries[name] < 3) setTimeout(() => { if (wakeErr[name]) wakeAgent(name, true); }, (window.HUB_WAKE_RETRY_MS || 30000) * wakeTries[name]);
+    return false;
+  } finally { delete wakeBusy[name]; render(); }
 }
+function isReplaced(id) { return replacedIds(S.items).has(id); }
 
-async function act(id, action, text) {
+async function act(id, action, text, sig) {
   const it = S.items.find((i) => i.id === id);
   if (!it || !db || saving[id]) return;
   text = clean(text || '').trim();
@@ -117,11 +144,35 @@ async function act(id, action, text) {
       if (action === 'feedback') perQ = parsePerNumber(text);
       const proj = S.projects.find((p) => p.name === it.project) || {};
       const to = action === 'ship' && proj.lead ? proj.lead : it.agent;
+      // One decision per card version: lock the card briefly (two devices, or an agent's 4-hour
+      // default, cannot both decide it), read it again and check it is still the card you saw.
+      const ref = db.doc(`items/${id}`);
+      if (typeof ref.acquire === 'function') {
+        let lock = null;
+        try { lock = await ref.acquire({ holder: `page-${PAGE_ID}`, ttlMs: 15000 }); } catch (x) { lock = null; }
+        if (lock && lock.acquired === false) throw { code: 'busy' };
+      }
+      const cur = await ref.get();
+      const c = cur.exists ? Object.assign({ id }, cur.data()) : null;
+      if (!c || c.status !== 'open' || (!c.needs_me && c.type !== 'delivery')) throw { code: 'already_decided' };
+      if (sig && cardSig(c) !== sig) throw { code: 'changed' };
+      if (isReplaced(id)) throw { code: 'replaced' };
+      if (action === 'ship') { const sc = shipCheck(c); if (!sc.ok) throw { code: 'not_shippable', message: sc.why.join(', ') }; }
+      const prior = await db.doc(`answers/${id}`).get();
+      if (prior.exists && prior.data().decision !== 'auto') throw { code: 'already_decided' };
       await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
-        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files }));
+        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files,
+        card_sig: cardSig(c), commit: action === 'ship' ? (c.commit || null) : null }));
       const check = await db.doc(`answers/${id}`).get();
       if (!check.exists) throw { code: 'not_saved' };
-      await write(() => db.doc(`items/${id}`).update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files } }));
+      // The card is the record the page shows. If it cannot be updated, remove the answer again,
+      // so an agent never acts on a decision the page reports as not saved.
+      try {
+        await write(() => ref.update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files, card_sig: cardSig(c) } }));
+      } catch (e2) {
+        try { await db.doc(`answers/${id}`).delete(); } catch (x) { /* best effort */ }
+        throw e2;
+      }
       delete drafts[id]; delete fbFiles[id];
       wakeAgent(to);
     } else if (action === 'acknowledge') {
@@ -167,6 +218,7 @@ function newHubRequest(p) {
     `Brief:`, p.brief].join('\n');
 }
 const msgOffer = {}; // agent -> message text that read like a new project
+const msgKind = {};  // agent -> ask | instruct | pause
 async function sendMessage(agent, btn) {
   const text = clean(msgDrafts[agent] || '').trim();
   if (!text || !db) return;
@@ -175,8 +227,8 @@ async function sendMessage(agent, btn) {
   btn.disabled = true;
   try {
     const ag = S.agents.find((a) => a.agent === agent) || {};
-    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', text, timestamp: new Date().toISOString(), read: false });
-    wakeAgent(agent);
+    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind: msgKind[agent] || 'ask', text, timestamp: new Date().toISOString(), read: false });
+    wakeAgent(agent, true);
     delete msgDrafts[agent];
     render();
   } catch (e) { btn.disabled = false; btn.textContent = 'Retry'; }
@@ -208,6 +260,12 @@ document.getElementById('add-form').addEventListener('submit', async (e) => {
   if (!name || !brief || !agents.length) { err.textContent = 'Give the project a name, at least one agent and a brief.'; err.hidden = false; return; }
   if (S.projects.some((p) => p.name === name)) { err.textContent = `A project called ${name} already exists. Pick another name.`; err.hidden = false; return; }
   const role = roleOf;
+  const leads = agents.filter((a) => role(a) === 'lead');
+  if (leads.length !== 1) { err.textContent = `A team needs exactly one lead (an agent whose name starts with "lead"); this team has ${leads.length}.`; err.hidden = false; return; }
+  const dup = agents.find((a, i) => agents.indexOf(a) !== i);
+  if (dup) { err.textContent = `Two agents are called ${dup}. Give each agent its own name.`; err.hidden = false; return; }
+  const taken = agents.find((a) => S.agents.some((x) => x.agent === a));
+  if (taken) { err.textContent = `An agent called ${taken} already exists in this hub. Pick another name.`; err.hidden = false; return; }
   // One project per hub: a hub that already has a project hands the new one to Claude, which
   // publishes a fresh hub page for it (docs/NEW-PROJECT.md).
   const single = window.HUB_SINGLE_PROJECT !== undefined ? window.HUB_SINGLE_PROJECT : !window.HUB_DEMO;
@@ -238,7 +296,9 @@ document.getElementById('add-form').addEventListener('submit', async (e) => {
         <button type="button" class="btn primary" data-start-all="${esc(name)}">Start ${agents.length} agent${agents.length === 1 ? '' : 's'} in the cloud</button>
         <p class="hint" id="start-all-msg" role="status"></p></div>
       <details><summary>Or start them yourself</summary>` : '';
-    out.innerHTML = `<h3>${esc(name)} is ready</h3>${cloud}
+    const checkers = agents.filter((a) => ['checker', 'reviewer', 'codex'].includes(role(a)));
+    const cover = checkers.length ? `<p class="hint">Independent checks: ${esc(checkers.join(', '))}.</p>` : '<p class="hint">No checker or reviewer in this team: the lead runs the code check itself, so checks are not independent. Add a checker for independent checks.</p>';
+    out.innerHTML = `<h3>${esc(name)} is ready</h3>${cover}${cloud}
       <p class="note">For each agent, open a new Claude Code session${repo ? ` on ${esc(repo)}` : ''} (claude.ai/code, the desktop app or a terminal), switch it to auto mode so it can write to this page, and paste its line. The lead starts by writing the plan; you approve it in Needs you.</p>
       <ol class="steps">${agents.map((a) => `<li>${esc(a)} (${role(a)})${copy(startLine(a, role(a), name, repo))}</li>`).join('')}</ol>${mcp || startBlocked ? '</details>' : ''}
       <button type="button" class="link" id="add-another">Add another project</button>`;

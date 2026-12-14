@@ -41,6 +41,10 @@ async function open({ width = 1300, height = 950, faults, scheme = 'light', mobi
   return p;
 }
 const card = (p, text, where = '#needs') => p.locator(`${where} article`, { hasText: text });
+const passAll = (p, project = 'gym-app') => p.evaluate(async (project) => { const db = await window.HUB_DEMO.use('db');
+  const all = (await db.collection('tasks').get()).docs.map((d) => d.data()).filter((t) => t.project === project);
+  for (const t of all) await db.doc(`tasks/${t.id}`).update({ status: 'done', checks: Object.fromEntries((t.checks_required || ['code']).map((k) => [k, { result: 'pass' }])) });
+}, project);
 const dbGet = (p, path) => p.evaluate(async (path) => { const d = await (await window.HUB_DEMO.use('db')).doc(path).get(); return d.exists ? d.data() : null; }, path);
 
 // ---------- answers ----------
@@ -197,6 +201,7 @@ test('New project: lead starts first, github.com link without https', async () =
 
 test('Ship it on a delivery saves a ship decision after Undo time', async () => {
   const p = await open();
+  await passAll(p); await p.waitForTimeout(300);
   const c = card(p, 'Booking flow released', '#deliveries');
   check(await c.locator('[data-act=ship]').count() === 1, 'no Ship it button');
   check(/book\.fitclub\.example/.test(await c.textContent()), 'no live URL hint');
@@ -204,7 +209,39 @@ test('Ship it on a delivery saves a ship decision after Undo time', async () => 
   check(await c.locator('.undo').count() === 1, 'no Undo shown');
   await p.waitForTimeout(600);
   const a = await dbGet(p, 'answers/i4');
-  check(a && a.decision === 'ship' && /live URL/.test(a.meaning), `bad answer ${JSON.stringify(a)}`);
+  check(a && a.decision === 'ship' && /live URL/.test(a.meaning) && a.commit === '4f2c9a1e7b', `bad answer ${JSON.stringify(a)}`);
+  await p.done();
+});
+
+test('Ship it only on the lead release card with every check passed', async () => {
+  const p = await open();
+  // 3 of 8 tasks passed: the release card names why it cannot ship.
+  const c = card(p, 'Booking flow released', '#deliveries');
+  check(await c.locator('[data-act=ship]').count() === 0, 'Ship it offered with 3 of 8 tasks passed');
+  check(/Not ready to ship: .*3 of 8 tasks/.test(await c.textContent()), 'no reason shown');
+  // Failing or pending evidence never counts as passed.
+  await passAll(p);
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('items/i4').update({ proof: null, verification: ['Tests failed: 3 of 84', 'security sweep pending'] }); });
+  await p.waitForTimeout(300);
+  const t = await c.textContent();
+  check(await c.locator('[data-act=ship]').count() === 0 && /tests not passing/.test(t) && /no passed security sweep/.test(t), `failed evidence accepted: ${t.slice(0, 300)}`);
+  check(await c.locator('.proof li.yes', { hasText: 'Tests passed' }).count() === 0, 'failed tests ticked');
+  // A builder's delivery is never shippable.
+  const b = card(p, 'Login and password reset', '#deliveries-old');
+  check(await b.locator('[data-act=ship]').count() === 0, 'builder delivery offers Ship it');
+  await p.done();
+});
+
+test('A changed release commit cannot be shipped with the old decision', async () => {
+  const p = await open({ undoMs: 800 });
+  await passAll(p); await p.waitForTimeout(300);
+  const c = card(p, 'Booking flow released', '#deliveries');
+  await c.locator('[data-act=ship]').click();
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db'); await db.doc('items/i4').update({ commit: 'ffff000111' }); });
+  await p.waitForTimeout(1300);
+  check(!(await dbGet(p, 'answers/i4')), 'ship saved for a changed commit');
+  check(/changed after you clicked/.test(await card(p, 'Booking flow released', '#deliveries').textContent()), 'no changed message');
   await p.done();
 });
 
@@ -315,7 +352,7 @@ test('A broadcast that reads like a new project offers to start one', async () =
   await p.fill('#bc-text', 'Build "Recipe Box", a web app that turns family recipes into a shared cookbook.');
   await p.click('#bc-send'); await p.waitForTimeout(300);
   check(!(await p.evaluate(() => window.HUB_CALLS.length && false)), '');
-  const dirs = await p.evaluate(async () => (await (await window.HUB_DEMO.use('db')).collection('directives').get()).size);
+  const dirs = await p.evaluate(async () => (await (await window.HUB_DEMO.use('db')).collection('directives').get()).docs.filter((d) => /Recipe/.test(d.data().text)).length);
   check(dirs === 0, 'sent before asking');
   await p.click('[data-new-project]'); await p.waitForTimeout(200);
   check(!(await p.locator('#add-panel').isHidden()) && /Recipe Box/.test(await p.inputValue('#f-brief')) && (await p.inputValue('#f-name')) === 'recipe-box', 'brief not carried to Add project');
@@ -354,8 +391,10 @@ test('A card replaced by a newer version is hidden, but search still finds it', 
 test('A delivery that needs the CEO offers Ship it instead of Approve', async () => {
   const p = await open();
   await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('tasks/landing-v2--T-1').set({ id: 'landing-v2--T-1', project: 'landing-v2', title: 'Page', status: 'done', checks_required: ['code'], checks: { code: { result: 'pass' } } });
     await db.doc('items/dl2').set({ id: 'dl2', timestamp: new Date().toISOString(), agent: 'lead-landing-v2', project: 'landing-v2', type: 'delivery',
-      title: 'Landing v2 ready to ship', status: 'open', needs_me: true, preview_url: 'https://preview.example', bullets: ['a', 'b', 'c'] }); });
+      title: 'Landing v2 ready to ship', status: 'open', needs_me: true, preview_url: 'https://preview.example', bullets: ['a', 'b', 'c'],
+      release: true, commit: 'abc1234', proof: { tests: { result: 'pass' }, security: { result: 'pass' } } }); });
   await p.waitForTimeout(400);
   const c = card(p, 'Landing v2 ready to ship');
   check(await c.locator('[data-act=ship]').count() === 1 && await c.locator('[data-act=approve]').count() === 0, 'no Ship it on a needs-you delivery');
@@ -449,7 +488,7 @@ test('Delivery cards show proof of work', async () => {
   const p = await open();
   const c = card(p, 'Booking flow released', '#deliveries');
   const text = await c.textContent();
-  check(/Proof of work/.test(text) && /Tests ran/.test(text) && /Security sweep/.test(text), `no proof block: ${text.slice(0, 200)}`);
+  check(/Proof of work/.test(text) && /Tests passed/.test(text) && /Security sweep/.test(text), `no proof block: ${text.slice(0, 200)}`);
   check(/missing:/.test(text), 'missing items not named (demo delivery has no screenshot)');
   await p.done();
 });
@@ -458,7 +497,7 @@ test('An alert link opens the exact card; focus view shows only what needs you',
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 950 } });
   const p = await ctx.newPage();
   await p.goto(URL_ + '#card-i2'); await p.waitForFunction(() => document.querySelectorAll('#needs article').length > 0);
-  await p.waitForTimeout(500);
+  await p.waitForTimeout(1300);
   check(await p.locator('#card-i2').count() === 1, 'card has no id');
   const inView = await p.evaluate(() => { const r = document.getElementById('card-i2').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; });
   check(inView, 'linked card not scrolled into view');
@@ -497,6 +536,20 @@ test('Brief helper writes the brief and names what is missing', async () => {
   const brief = await p.inputValue('#f-brief');
   check(/A booking app/.test(brief) && /- Book/.test(brief) && /Deadline: 4 weeks/.test(brief), 'brief not written');
   check(/who uses it/.test(await p.textContent('#b-msg')), 'missing parts not named');
+  await p.done();
+});
+
+test('Spend stays cumulative when a fresh session replaces an agent session', async () => {
+  const p = await open({ faults: { mcpDelay: 0 } });
+  await p.waitForTimeout(500);
+  const cost = () => p.locator('.project', { hasText: 'gym-app' }).first().locator('.cost p').textContent();
+  check(/\$54\.45 spent/.test(await cost()), `before: ${await cost()}`);
+  await p.evaluate(() => startAgent('builder-gym-app'));
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { costsBusy = false; return refreshCosts(); }); await p.waitForTimeout(300);
+  check(/\$54\.85 spent/.test(await cost()), `after fresh session: ${await cost()}`);
+  await p.evaluate(() => { costsBusy = false; return refreshCosts(); }); await p.waitForTimeout(300);
+  check(/\$54\.85 spent/.test(await cost()), `after second refresh: ${await cost()}`);
   await p.done();
 });
 
@@ -544,7 +597,7 @@ test('Blocked start: buttons hide, Copy start request appears with the right tex
 test('Each project shows a status line', async () => {
   const p = await open();
   const line = await p.locator('.project', { hasText: 'gym-app' }).first().locator('.pstatus').textContent();
-  check(/agents running/.test(line) && /T-5, T-6 in progress/.test(line) && /1 in review/.test(line) && /3 of 8 done/.test(line) && /need/.test(line), `status line: ${line}`);
+  check(/agents working/.test(line) && /T-5, T-6 in progress/.test(line) && /1 in review/.test(line) && /3 of 8 done/.test(line) && /need/.test(line), `status line: ${line}`);
   await p.done();
 });
 
@@ -610,6 +663,111 @@ for (const [width, scheme] of [[1300, 'light'], [1300, 'dark'], [390, 'light'], 
 }
 
 let failed = 0;
+
+// ---------- review fixes ----------
+test('A failed card write leaves no unread answer behind', async () => {
+  const p = await open({ faults: { writeFailPath: 'items/i1' } });
+  await card(p, 'Payments before').locator('[data-act=approve]').click();
+  await p.waitForTimeout(900);
+  check(!(await dbGet(p, 'answers/i1')), 'answer left in the database after the card write failed');
+  check(/Not saved/.test(await card(p, 'Payments before').textContent()), 'no Not saved message');
+  await p.done();
+});
+
+test('Two devices cannot both decide one card', async () => {
+  const p = await open({ faults: { lockBusy: true } });
+  await card(p, 'Payments before').locator('[data-act=approve]').click();
+  await p.waitForTimeout(800);
+  check(!(await dbGet(p, 'answers/i1')), 'answer saved while the card was locked');
+  check(/being answered right now/.test(await card(p, 'Payments before').textContent()), 'no busy message');
+  await p.done();
+});
+
+test('A replaced card is read-only in search', async () => {
+  const p = await open();
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('items/i2b').set({ id: 'i2b', timestamp: new Date().toISOString(), agent: 'designer-client-portal', project: 'client-portal', type: 'approval', title: 'Client dashboard layout v2',
+      status: 'open', needs_me: true, reversible: true, reply_to: 'i2', bullets: ['Counters moved'], recommendation: 'Approve v2' }); });
+  await p.fill('#search', 'dashboard layout'); await p.waitForTimeout(400);
+  const old = p.locator('#feed article', { hasText: 'Client dashboard layout and colors' });
+  check(await old.count() === 1, 'replaced card not in search');
+  check(await old.locator('[data-act]').count() === 0 && /Replaced by a newer version/.test(await old.textContent()), 'replaced card can still be answered');
+  await p.done();
+});
+
+test('A busy builder shows its task with the decision pending', async () => {
+  const p = await open();
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('items/i7q').set({ id: 'i7q', timestamp: new Date().toISOString(), agent: 'builder-gym-app', project: 'gym-app', type: 'question', title: 'Checkout: one page or two?',
+      status: 'open', needs_me: true, reversible: true, recommendation: 'One page', blocks: ['T-7'], continues: ['T-5'] }); });
+  await p.waitForTimeout(400);
+  const row = await p.locator('#agents .agent', { hasText: 'builder-gym-app' }).first().textContent();
+  check(/Working on T-5 · 1 decision pending/.test(row), `row: ${row}`);
+  check(/T-7 waits · T-5 continues/.test(await card(p, 'Checkout: one page or two?').textContent()), 'no blocks line on the card');
+  await p.done();
+});
+
+test('Needs you puts urgent cards first and marks the last blocker', async () => {
+  const p = await open();
+  // An urgent card from a P2 project comes before a today card from a P1 project.
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('items/i1').update({ urgency: 'today' }); await db.doc('items/i3').update({ urgency: 'today' }); await db.doc('items/i2').update({ urgency: 'now' }); });
+  await p.waitForTimeout(300);
+  const first = await p.locator('#needs article').first().textContent();
+  check(/Client dashboard layout/.test(first), `first card: ${first.slice(0, 80)}`);
+  // Every other path runs out: the payments decision becomes the last blocker.
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    for (const id of ['T-4', 'T-5', 'T-6', 'T-8']) await db.doc(`tasks/${id}`).update({ status: 'done' }); });
+  await p.waitForTimeout(400);
+  check(/Now · Last blocker · T-7 waits/.test(await card(p, 'Payments before').textContent()), 'no last blocker line');
+  await p.done();
+});
+
+test('A failed wake shows and can be retried; messages show where they are', async () => {
+  const p = await open({ faults: { mcp: 'tool_error', mcpDelay: 0 } });
+  await p.evaluate(() => { window.HUB_WAKE_RETRY_MS = 60000; });
+  const row = p.locator('#agents .agent', { hasText: 'reviewer-gym-app' }).first();
+  await row.locator('[data-msg-open]').click();
+  await row.locator('[data-msg-input]').fill('Is T-4 ready for QA?');
+  await row.locator('[data-msg-send]').click(); await p.waitForTimeout(500);
+  check(/Couldn't wake/.test(await row.textContent()), 'failed wake not shown');
+  const d = await p.evaluate(async () => (await (await window.HUB_DEMO.use('db')).collection('directives').get()).docs.map((x) => x.data()).find((x) => /T-4 ready/.test(x.text)));
+  check(d && d.kind === 'ask' && d.read === false, `bad directive ${JSON.stringify(d)}`);
+  await p.evaluate(() => { delete window.HUB_FAULTS.mcp; });
+  await row.locator('[data-rewake]').click(); await p.waitForTimeout(500);
+  check(!/Couldn't wake/.test(await row.textContent()), 'retry did not clear the error');
+  const wakes = (await p.evaluate(() => window.HUB_CALLS)).filter((c) => c[0] === 'create_trigger' && c[1].persistent_session_id === 'session_demo_rev');
+  check(wakes.length >= 2, 'no second wake attempt');
+  const b = await p.locator('#agents .agent', { hasText: 'builder-gym-app' }).first().textContent();
+  check(/Replied/.test(b) && /plan trainers a day ahead/.test(b), 'reply not shown in the thread');
+  await p.done();
+});
+
+test('Plan steps are not inferred from the phase', async () => {
+  const p = await open();
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('items/i31').delete();
+    await db.doc('projects/client-portal').update({ size: 'quick' }); await db.doc('items/i32').delete(); });
+  await p.waitForTimeout(400);
+  check(/no plan card on record/.test(await p.locator('#progress article', { hasText: 'gym-app' }).first().textContent()), 'gym-app still says Plan approved');
+  check(/No plan card \(quick fix\)/.test(await p.locator('#progress article', { hasText: 'client-portal' }).first().textContent()), 'quick fix not labelled');
+  await p.done();
+});
+
+test('A team needs exactly one lead and unique names', async () => {
+  const p = await open();
+  await p.click('#add-toggle');
+  await p.fill('#f-name', 'two-builders');
+  await p.fill('#f-agents', 'builder, qa');
+  await p.fill('#f-brief', 'A small tool.');
+  await p.click('#f-submit'); await p.waitForTimeout(300);
+  check(/exactly one lead/.test(await p.textContent('#add-error')), 'team without a lead accepted');
+  await p.fill('#f-agents', 'lead, builder, builder');
+  await p.click('#f-submit'); await p.waitForTimeout(300);
+  check(/Two agents are called/.test(await p.textContent('#add-error')), 'duplicate names accepted');
+  await p.done();
+});
+
 for (const t of tests) {
   try { await t.fn(); console.log(`ok    ${t.name}`); }
   catch (e) { failed++; console.log(`FAIL  ${t.name}\n      ${e.message}`); }

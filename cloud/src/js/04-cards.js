@@ -36,17 +36,74 @@ function attachmentsHtml(it) {
   return out.join('');
 }
 
+// Evidence on a delivery. Structured results (proof.tests = {result: 'pass'}) win; a free-text
+// line only counts when it names the check and reads as a pass ("Tests failed" never does).
+const FAIL_WORDS = /\b(fail(ed|ing|s|ure)?|pending|skipped|not run|errors?|red|todo|missing|blocked|broken)\b/i;
+function evidence(it, kind) {
+  const p = (it.proof && it.proof[kind]) || null;
+  if (p) { const r = typeof p === 'object' ? p.result : p; return { ok: r === 'pass', text: (typeof p === 'object' && p.summary) || String(r || '') }; }
+  const re = { tests: /test|e2e|playwright|vitest|jest/i, security: /security|sweep/i, ci: /\bci\b/i }[kind];
+  const line = arr(it.verification).find((v) => re.test(v));
+  if (!line) return { ok: false, text: '' };
+  return { ok: !FAIL_WORDS.test(String(line).replace(/\b0 (failed|failures|errors?|critical|high)\b/gi, '')), text: line };
+}
+function taskPassed(t) { return t.status === 'done' && arr(t.checks_required).every((k) => (t.checks || {})[k] && t.checks[k].result === 'pass'); }
+const releaseTasks = (project) => S.tasks.filter((t) => t.project === project && t.status !== 'backlog');
+// Ship it only for the lead's final release card of one commit, with every check passed.
+function shipCheck(it) {
+  const proj = S.projects.find((p) => p.name === it.project) || {};
+  const why = [];
+  if (it.type !== 'delivery') why.push('not a delivery');
+  if (!it.release) why.push('not the lead\'s final release card');
+  else if (proj.lead && it.agent !== proj.lead) why.push('not posted by the lead');
+  if (!it.commit) why.push('no release commit');
+  const tasks = releaseTasks(it.project);
+  const passed = tasks.filter(taskPassed).length;
+  if (!tasks.length || passed < tasks.length) why.push(`${passed} of ${tasks.length} tasks passed their checks`);
+  if (!evidence(it, 'tests').ok) why.push('tests not passing');
+  if (!evidence(it, 'security').ok) why.push('no passed security sweep');
+  const ci = it.proof && it.proof.ci ? (it.proof.ci.result || it.proof.ci) : it.pr && it.pr.ci;
+  if (ci && ci !== 'pass') why.push(`CI ${ci}`);
+  if (it.pr && it.pr.merged) why.push('already merged');
+  return { ok: !why.length, why };
+}
+
+// Tasks a decision holds up: from the card's own list and from tasks' blocked_by.
+function heldTasks(it) {
+  const held = new Set(arr(it.blocks).map((x) => String(x).split(' ')[0]));
+  for (const t of S.tasks) if (t.status !== 'done' && arr(t.blocked_by).some((b) => (b && typeof b === 'object' ? b.id : b) === it.id)) held.add(t.id);
+  return [...held];
+}
+// The last blocker: every other path in the project has run out, so this card now holds the team up.
+function lastBlocker(it) {
+  if (!(it.needs_me && it.status === 'open') || !heldTasks(it).length) return false;
+  const tasks = S.tasks.filter((t) => t.project === it.project);
+  return !tasks.some((t) => ['in-progress', 'review'].includes(t.status) || taskEligible(t, tasks));
+}
+function effUrgency(it) { return lastBlocker(it) ? 'now' : (it.urgency || (it.priority === 'high' ? 'now' : 'today')); }
+function blocksHtml(it) {
+  const held = heldTasks(it);
+  const cont = arr(it.continues).map((x) => String(x).split(' ')[0]);
+  if (!held.length && !cont.length && !it.if_no_answer) return '';
+  const bits = [{ now: 'Now', today: 'Today', info: 'Info' }[effUrgency(it)]];
+  if (lastBlocker(it)) bits.push('Last blocker');
+  if (held.length) bits.push(`${held.join(', ')} wait${held.length === 1 ? 's' : ''}`);
+  if (cont.length) bits.push(`${cont.join(', ')} continue${cont.length === 1 ? 's' : ''}`);
+  return `<p class="blocks">${bits.map(esc).join(' · ')}${it.if_no_answer ? `<br><span class="hint">If you do not answer: ${esc(it.if_no_answer)}</span>` : ''}</p>`;
+}
+
 // Proof of work: what a delivery shows before the CEO ships it. Each line is checked by the page.
 function proofHtml(it) {
-  const ver = arr(it.verification);
-  const tasks = S.tasks.filter((t) => t.project === it.project);
-  const passed = tasks.filter((t) => t.status === 'done' && arr(t.checks_required).every((k) => (t.checks || {})[k] && t.checks[k].result === 'pass'));
+  const tasks = releaseTasks(it.project);
+  const passed = tasks.filter(taskPassed);
   const shots = arr(it.attachments).filter((a) => a && a.kind === 'image');
   const preview = it.preview_url || (it.pr && it.pr.url) || arr(it.links)[0];
+  const tests = evidence(it, 'tests');
+  const sec = evidence(it, 'security');
   const rows = [
-    [ver.some((v) => /test|e2e|playwright|vitest|jest/i.test(v)), 'Tests ran', ver.find((v) => /test|e2e|playwright|vitest|jest/i.test(v))],
+    [tests.ok, 'Tests passed', tests.text],
     [tasks.length > 0 && passed.length === tasks.length, 'Every task passed its checks', tasks.length ? `${passed.length} of ${tasks.length} tasks` : 'no tasks recorded'],
-    [ver.some((v) => /security|sweep|audit/i.test(v)), 'Security sweep', ver.find((v) => /security|sweep|audit/i.test(v))],
+    [sec.ok, 'Security sweep passed', sec.text],
     [!!preview, 'Something to click through', preview ? host(preview) : ''],
     [shots.length > 0, 'Screenshots', shots.length ? `${shots.length} attached` : ''],
   ];
@@ -55,15 +112,18 @@ function proofHtml(it) {
     <ul>${rows.map(([ok, label, detail]) => `<li class="${ok ? 'yes' : 'no'}"><span class="mark" aria-hidden="true">${ok ? '✓' : '–'}</span><span>${esc(label)}${detail ? `<span class="hint"> · ${esc(detail)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
 }
 
+let REPLACED = new Set();
 function cardHtml(it, opts) {
   opts = opts || {};
+  const superseded = REPLACED.has(it.id);
   const meta = [TYPE_LABEL[it.type] || it.type, it.agent, it.project, ago(it.timestamp)];
   if (it.type === 'handover' && it.to_agent) meta.splice(2, 0, `to ${it.to_agent}`);
   if (it.task) meta.push(`task ${it.task}`);
   if (it.reply_to) meta.push('follow-up');
+  if (superseded) meta.push('replaced by a newer version');
   const parts = [`<h3>${esc(it.title)}</h3>`,
     `<p class="meta"><span class="chip">${esc(TYPE_LABEL[it.type] || it.type)}</span>${it.needs_me && it.status === 'open' && projectPrio(it.project) === 'P1' ? '<span class="chip soft">P1 project</span>' : ''}${it.priority === 'high' ? '<span class="chip hot">High priority</span>' : ''}${it.change ? `<span class="chip soft">Scope change: ${esc(it.change)}</span>` : ''}<span>${meta.slice(1).map(esc).join(' · ')}</span></p>`,
-    bulletsHtml(it)];
+    bulletsHtml(it), blocksHtml(it)];
   const links = arr(it.links);
   if (links.length) parts.push(`<ul>${links.map((l) => { const u = safeUrl(l); return `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>` : esc(l)}</li>`; }).join('')}</ul>`);
   const gh = githubHtml(it);
@@ -71,7 +131,9 @@ function cardHtml(it, opts) {
   if (arr(it.verification).length) parts.push(`<ul class="evidence">${arr(it.verification).map((v) => `<li>${esc(v)}</li>`).join('')}</ul>`);
   if (it.type === 'delivery' && it.status === 'open') parts.push(proofHtml(it));
   parts.push(attachmentsHtml(it));
-  const open = it.needs_me && it.status === 'open';
+  // A replaced card is read-only everywhere, search results included: answer the newer version.
+  const open = it.needs_me && it.status === 'open' && !superseded;
+  if (superseded && it.needs_me && it.status === 'open') parts.push('<p class="hint">Replaced by a newer version of this card. Answer that one.</p>');
   const batched = arr(it.recommendations).length > 1;
   if (it.recommendation && !(batched && open)) parts.push(`<div class="rec"><strong>Recommendation:</strong> ${esc(it.recommendation)}</div>`);
   if (batched && open) parts.push('<div class="rec"><strong>Approve</strong> accepts every numbered recommendation above.</div>');
@@ -80,19 +142,22 @@ function cardHtml(it, opts) {
   if (hasHidden(it)) parts.push('<p class="violation">Hidden characters were removed from this card. They can hide instructions from you: read it carefully before you approve.</p>');
   if (open) {
     if (it.reversible === true && !it.change) {
-      const left = until(it.auto_proceed_at || new Date(ms(it.timestamp) + 4 * 3600e3).toISOString());
-      parts.push(`<p class="timer">${left ? `Agent proceeds with its recommendation in ${left} if you do not answer.` : 'Past 4 hours: the agent may proceed with its recommendation.'}</p>`);
+      const at = it.auto_proceed_at || new Date(ms(it.timestamp) + 4 * 3600e3).toISOString();
+      const left = until(at);
+      parts.push(`<p class="timer">${left ? `If you do not answer, the agent may go ahead with its recommendation after ${esc(hhmm(at))} (in ${left}), the next time it works.` : 'Past 4 hours: the agent goes ahead with its recommendation the next time it works, unless you answer first.'}</p>`);
     } else parts.push('<p class="timer">Not reversible: the agent waits for you.</p>');
+    const ship = it.type === 'delivery' ? shipCheck(it) : null;
     const off = saving[it.id] ? ' disabled' : '';
     const pend = pendingAct[it.id];
     if (pend) parts.push(`<div class="undo" role="status"><span>${esc(DECISION_LABEL[pend.action] || pend.action)}: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
     else parts.push(`<div class="actions">
-      ${it.type === 'delivery' ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>Approve</button>`}
+      ${ship && ship.ok ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>${ship ? 'Accept' : 'Approve'}</button>`}
       <button class="btn" data-fb-open="${esc(it.id)}"${off}>Feedback</button>
       <button class="btn" data-act="more_info" data-id="${esc(it.id)}"${off}>More info</button>
       <button class="btn" data-act="reject" data-id="${esc(it.id)}"${off}>Not approved</button>
       ${isSnoozed(it) ? `<button class="btn" data-wake="${esc(it.id)}">Wake now</button>` : `<select class="snooze" data-snooze="${esc(it.id)}" aria-label="Snooze this card"${off}><option value="">Snooze</option><option value="1h">1 hour</option><option value="3h">3 hours</option><option value="tomorrow">Tomorrow 9:00</option><option value="monday">Monday 9:00</option></select>`}</div>`);
-    if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}.</p>`);
+    if (ship && !ship.ok && !pend) parts.push(`<p class="hint">Ship it unlocks on the lead's final release card: ${esc(ship.why.join(', '))}. Accept only records that you saw it.</p>`);
+    if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}. Snoozing only hides the card here${it.reversible === true && !it.change ? '; the 4-hour clock keeps running' : ''}.</p>`);
     if (saving[it.id]) parts.push('<p class="hint" role="status">Saving your answer...</p>');
     if (saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
     if (Object.prototype.hasOwnProperty.call(drafts, it.id) && !pend) {
@@ -110,10 +175,12 @@ function cardHtml(it, opts) {
     parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? (roleOf(it.agent || '') === 'lead' ? '. The watchdog wakes the lead within the hour' : '. The lead takes it over on its next check') : ''}.</span>` : ''}</p>`);
   }
   const proj = S.projects.find((p) => p.name === it.project) || {};
-  const shippable = opts.ack && it.type === 'delivery' && it.status === 'open' && !(it.pr && it.pr.merged) && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
+  const shipC = opts.ack && it.type === 'delivery' && it.status === 'open' ? shipCheck(it) : null;
+  const shippable = shipC && shipC.ok && !superseded && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
   const shipPend = shippable && pendingAct[it.id];
   if (shipPend) parts.push(`<div class="undo" role="status"><span>Ship it: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
-  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges, deploys and checks ${esc(host(proj.live_url))} shows the change.</p>` : ''}`);
+  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges commit ${esc(String(it.commit).slice(0, 7))}, deploys it and checks ${esc(host(proj.live_url))} shows the change.</p>` : shipC && it.release && !shipC.ok ? `<p class="hint">Not ready to ship: ${esc(shipC.why.join(', '))}.</p>` : ''}`);
+  if (opts.ack && saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
   if (opts.idea) parts.push(`<div class="actions">${it.status === 'kept' ? '<span class="count">Kept for after the build</span>' : `<button class="btn" data-act="keep_idea" data-id="${esc(it.id)}">Keep for later</button>`}<button class="btn" data-act="acknowledge" data-id="${esc(it.id)}">Drop</button></div>`);
   const closed = !open && !opts.ack && !opts.idea && it.status !== 'info';
   return `<article class="card${open ? ' needs' : ''}${closed ? ' closed' : ''}" id="card-${esc(it.id)}" data-card="${esc(it.id)}">${parts.join('')}</article>`;
@@ -200,19 +267,31 @@ function renderSetup() {
   document.getElementById('setup-list').innerHTML = steps.map(([ok, title, how]) => `<li class="${ok ? 'done' : 'todo'}"><span class="mark" aria-hidden="true">${ok ? '✓' : ''}</span><span><strong>${esc(title)}</strong>${ok ? '' : `<br><span class="hint">${esc(how)}</span>`}</span></li>`).join('');
 }
 
+let rulesRev = null; // revision of config/protocol in this hub's database
+function renderRulesBanner() {
+  const el = document.getElementById('rules-banner');
+  if (!el) return;
+  const stale = !window.HUB_DEMO && rulesRev !== null && !/PLACEHOLDER/.test(PAGE_RULES_REV) && rulesRev !== PAGE_RULES_REV;
+  el.hidden = !stale;
+  if (stale) el.innerHTML = `This hub's rules (version ${esc(rulesRev || 'unknown')}) are older than this page (version ${esc(PAGE_RULES_REV)}). Agents follow the rules in the hub, so new behavior is not active yet. Ask Claude Code: "Update the Agent Hub rules in ${esc(HUB_URL)} from the repo and show me what changes."`;
+}
+
 function render() {
   renderSetup();
+  renderRulesBanner();
   applyFocus();
   setTimeout(showLinkedCard, 0);
   pickProject();
   renderTabs();
-  const keep = { items: S.items, agents: S.agents, projects: S.projects, tasks: S.tasks, unread: S.unread, personas: S.personas };
-  const replaced = clean(searchQ).trim() ? new Set() : replacedIds(keep.items);
+  const keep = { items: S.items, agents: S.agents, projects: S.projects, tasks: S.tasks, unread: S.unread, personas: S.personas, directives: S.directives };
+  REPLACED = replacedIds(keep.items);
+  // Search shows replaced cards too, read-only; everywhere else they are hidden.
+  const replaced = clean(searchQ).trim() ? new Set() : REPLACED;
   S.items = keep.items.filter((i) => !replaced.has(i.id));
   if (curProject) {
     const mine = (x) => (x.project || '') === curProject;
     S.items = S.items.filter(mine); S.agents = keep.agents.filter(mine); S.projects = keep.projects.filter((p) => p.name === curProject);
-    S.tasks = keep.tasks.filter(mine); S.unread = keep.unread.filter(mine); S.personas = keep.personas.filter(mine);
+    S.tasks = keep.tasks.filter(mine); S.unread = keep.unread.filter(mine); S.personas = keep.personas.filter(mine); S.directives = arr(keep.directives).filter(mine);
   }
   try { renderView(); } finally { Object.assign(S, keep); }
 }
@@ -224,10 +303,12 @@ function renderView() {
   renderFilters(); renderAgents(); renderProjects(); renderDigest(); renderProgress();
   const items = S.items.filter(passes);
   const allItems = S.items; // Needs you, deliveries, flags and ideas are never hidden by filters
-  const openNeeds = allItems.filter((i) => i.needs_me && i.status === 'open');
+  const openNeeds = allItems.filter((i) => i.needs_me && i.status === 'open' && !REPLACED.has(i.id));
   const snoozedList = openNeeds.filter(isSnoozed).sort((x, y) => ms(x.snoozed_until) - ms(y.snoozed_until));
+  // Urgency first (now, today, info; a last blocker counts as now), then project priority.
   const needs = openNeeds.filter((i) => !isSnoozed(i)).sort((x, y) =>
-    (PRIO_RANK[projectPrio(x.project)] - PRIO_RANK[projectPrio(y.project)])
+    (URGENCY_RANK[effUrgency(x)] - URGENCY_RANK[effUrgency(y)])
+    || (PRIO_RANK[projectPrio(x.project)] - PRIO_RANK[projectPrio(y.project)])
     || ((x.priority === 'high' ? 0 : 1) - (y.priority === 'high' ? 0 : 1))
     || (ms(x.timestamp) - ms(y.timestamp)));
   const deliveries = allItems.filter((i) => i.type === 'delivery' && i.status === 'open');
@@ -246,8 +327,8 @@ function renderView() {
   const badge = document.getElementById('needs-count');
   badge.textContent = all;
   document.getElementById('tile-needs').classList.toggle('hot', all > 0);
-  document.getElementById('t-running').textContent = S.agents.filter(isRunning).length;
-  document.getElementById('t-running-label').textContent = S.agents.length ? `of ${S.agents.length} agents running` : 'Agents running';
+  document.getElementById('t-running').textContent = S.agents.filter(isWorking).length;
+  document.getElementById('t-running-label').textContent = S.agents.length ? `of ${S.agents.length} agents working` : 'Agents working';
   document.getElementById('t-deliveries').textContent = S.items.filter((i) => i.type === 'delivery' && i.status === 'open').length;
   document.getElementById('t-ideas').textContent = S.items.filter((i) => i.type === 'idea' && ['parked', 'kept'].includes(i.status)).length;
   document.title = all ? `(${all}) ${BASE_TITLE}` : BASE_TITLE;

@@ -13,8 +13,10 @@
   const err = (code, message) => Object.assign(new Error(message), { code });
   // Tests (tests/run.mjs) set window.HUB_FAULTS to simulate failures and read window.HUB_CALLS.
   const faults = () => window.HUB_FAULTS || {};
-  const writeFault = () => {
+  const leases = {};
+  const writeFault = (path) => {
     const f = faults();
+    if (f.writeFailPath && path && path.startsWith(f.writeFailPath)) { delete f.writeFailPath; throw err('unavailable_simulated', 'simulated'); }
     if (f.writeOnce) { const c = f.writeOnce; delete f.writeOnce; throw err(c, 'simulated'); }
     if (f.write) throw err(f.write, 'simulated');
     return !!f.drop;
@@ -68,14 +70,21 @@
     return {
       id, path,
       get: async () => snapDoc(id, col(c).get(id)),
-      set: async (data) => { if (writeFault()) return; col(c).set(id, clone(data)); notify(); },
+      set: async (data) => { if (writeFault(path)) return; col(c).set(id, clone(data)); notify(); },
       update: async (data) => {
-        if (writeFault()) return;
+        if (writeFault(path)) return;
         const cur = col(c).get(id);
         if (!cur) throw err('invalid_argument', 'document does not exist');
         col(c).set(id, Object.assign(cur, clone(data))); notify();
       },
       delete: async () => { col(c).delete(id); notify(); },
+      // Short cooperative lease, like the real database's acquire.
+      acquire: async ({ holder, ttlMs }) => {
+        const now = Date.now(); const l = leases[path];
+        if (faults().lockBusy || (l && l.until > now && l.holder !== holder)) return { acquired: false, expiresAt: new Date((l && l.until) || now + 15000).toISOString() };
+        leases[path] = { holder, until: now + (ttlMs || 30000) };
+        return { acquired: true, version: 1, expiresAt: new Date(leases[path].until).toISOString(), holder };
+      },
       onSnapshot(next) {
         const l = { fire: () => next(snapDoc(id, col(c).get(id))) };
         listeners.push(l); setTimeout(l.fire, 0);
@@ -170,6 +179,7 @@ const DATA = {
   items: [
     { id: 'i1', timestamp: iso(22), agent: 'lead-gym-app', project: 'gym-app', type: 'question', title: 'Payments before we build checkout', priority: 'high', status: 'open', needs_me: true, reversible: false,
       bullets: ['1. Stripe or Mollie for card payments?', '2. Start with monthly plans only, or monthly and yearly?', '3. Free trial: 7 or 14 days?'],
+      blocks: ['T-7'], continues: ['T-5', 'T-6'], if_no_answer: 'Checkout (T-7) waits; the class form and reminder emails keep going.',
       recommendation: '1: Stripe; 2: Monthly only; 3: 14 days', recommendations: ['Stripe: best docs, works in all your markets', 'Monthly only, add yearly after launch', '14 days: matches the gyms you interviewed'] },
     { id: 'i2', timestamp: iso(48), agent: 'designer-client-portal', project: 'client-portal', type: 'approval', title: 'Client dashboard layout and colors', priority: 'normal', status: 'open', needs_me: true, reversible: true,
       auto_proceed_at: new Date(now + 3.2 * 3600e3).toISOString(), bullets: ['Three counters on top: projects, invoices due, messages', 'Orange only for money actions (Pay invoice)', 'Left menu, five items, no submenus'],
@@ -181,7 +191,8 @@ const DATA = {
       recommendation: 'Approve the 4 fixes; 9 smaller findings are parked as ideas' },
     { id: 'i4', timestamp: iso(70), agent: 'lead-gym-app', project: 'gym-app', type: 'delivery', title: 'Booking flow released to staging', priority: 'normal', status: 'open', needs_me: false,
       bullets: ['Members book and cancel classes', 'Class capacity enforced, no double bookings', 'Code, security and QA checks passed'],
-      links: ['https://staging.gym-app.example'], verification: ['npm test: 84 passed', 'e2e: 12 journeys passed on phone and desktop', 'security sweep: 0 critical, 0 high'] },
+      links: ['https://staging.gym-app.example'], verification: ['npm test: 84 passed', 'e2e: 12 journeys passed on phone and desktop', 'security sweep: 0 critical, 0 high'],
+      release: true, commit: '4f2c9a1e7b', target: 'book.fitclub.example', proof: { tests: { result: 'pass', summary: 'npm test: 84 passed' }, security: { result: 'pass', summary: '0 critical, 0 high' }, ci: { result: 'pass' } } },
     { id: 'i5', timestamp: iso(18), agent: 'usertest-gym-app', project: 'gym-app', type: 'status', title: 'User test: Maria (68, phone, 200% zoom) on booking a class', priority: 'normal', status: 'info', needs_me: false,
       bullets: ['Booked a class in 6 taps; found the Book button easily', 'Bug: time picker too small to tap at 200% zoom', 'Confusing: "Waitlist" shown although the class has spots', 'Fix task T-9 created by the lead'], attachments: [IMG('maria-booking-200.png')] },
     { id: 'i6', timestamp: iso(40), agent: 'lead-gym-app', project: 'gym-app', type: 'audit', title: 'builder-2 stalled on T-6 for 2 hours', priority: 'high', status: 'info', needs_me: false,
@@ -217,6 +228,17 @@ DATA.items.push({ id: 'i20', timestamp: iso(200), agent: 'lead-landing-v2', proj
   bullets: ['Yearly saves 20%', 'Most visitors compare monthly'], recommendation: 'Show monthly first, yearly as a toggle', snoozed_until: tomorrow9.toISOString() });
 DATA.items.push({ id: 'i21', timestamp: iso(60 * 24 * 5), agent: 'builder-client-portal', project: 'client-portal', type: 'delivery', title: 'Login and password reset', priority: 'normal', status: 'open', needs_me: false,
   bullets: ['Email and password login', 'Reset link valid 1 hour', 'Locked after 5 failed tries'], links: ['https://pr-2.client-portal.example.com'], verification: ['npm test: 64 passed'] });
+// Plan cards the CEO approved, so the progress card shows real checkpoints.
+DATA.items.push({ id: 'i31', timestamp: iso(60 * 50), agent: 'lead-gym-app', project: 'gym-app', type: 'approval', checkpoint: 'plan', title: 'Plan for gym-app', priority: 'normal', status: 'answered', needs_me: false,
+  bullets: ['3 epics, 8 tasks', 'Payments decided before checkout'], recommendation: 'Approve and start building', reversible: false, answer: { decision: 'approve', at: iso(60 * 49) } });
+DATA.items.push({ id: 'i32', timestamp: iso(60 * 20), agent: 'lead-client-portal', project: 'client-portal', type: 'approval', checkpoint: 'plan', title: 'Plan for client-portal', priority: 'normal', status: 'answered', needs_me: false,
+  bullets: ['2 epics, 2 tasks to start'], recommendation: 'Approve and start building', reversible: false, answer: { decision: 'approve', at: iso(60 * 19) } });
+// Checkout waits on the payments decision; the builder keeps working on T-5 meanwhile.
+DATA.tasks.forEach((t) => { if (t.id === 'T-7') t.blocked_by = [{ type: 'decision', id: 'i1', note: 'payment provider' }]; });
+DATA.agents.forEach((a) => { if (a.agent === 'builder-gym-app') a.current_task = 'T-5'; if (a.agent === 'builder-2-gym-app') a.current_task = 'T-6'; });
+// A question the CEO asked a builder, answered in place.
+DATA.directives = [{ id: 'd1', to: 'builder-gym-app', project: 'gym-app', from: 'ceo', via: 'page', kind: 'ask', text: 'Why does the class form need 24 hours notice?', timestamp: iso(30), read: true, picked_up_at: iso(28),
+  reply: 'Gyms told us they plan trainers a day ahead; the lead can lower it to 2 hours if you prefer.', replied_at: iso(27) }];
 const DOING = { 'builder-gym-app': 'writing tests for the class form', 'builder-2-gym-app': 'sending reminder emails through the provider', 'lead-landing-v2': 'reading the brief and past lessons' };
 DATA.agents.forEach((a) => { if (DOING[a.agent]) a.doing = DOING[a.agent]; });
 DATA.config = [{ id: 'alerts', level: 'important' }];
@@ -595,6 +617,17 @@ body.focus .board { grid-template-columns: minmax(0, 1fr); }
   .tile span { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Decision cards: what a card holds up and what continues */
+.blocks { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--sunk); font-weight: 600; }
+.blocks .hint { font-weight: 400; }
+/* Messages to an agent and where each one is */
+.thread { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; font-size: 15px; }
+.thread li { overflow-wrap: anywhere; }
+.thread .reply { color: var(--muted); }
+.msg-kind { flex: 0 0 auto; }
+.wake-err { font-size: 15px; }
+.wake-err .link { color: inherit; text-decoration: underline; }
 </style>
 
 <header class="top">
@@ -616,6 +649,7 @@ body.focus .board { grid-template-columns: minmax(0, 1fr); }
     <button type="button" class="tile" data-jump="ideas-block"><b id="t-ideas">0</b><span>Ideas parked</span></button>
   </nav>
 
+  <p class="banner" id="rules-banner" hidden></p>
   <section class="panel setup" id="setup" hidden aria-label="Set up this hub">
     <div class="needs-head"><h2>Set up this hub</h2><button type="button" class="link" id="setup-hide">Hide</button></div>
     <ol class="setup-list" id="setup-list"></ol>
@@ -774,7 +808,7 @@ function useCap(name) {
   if (window.HUB_DEMO) return window.HUB_DEMO.use(name);
   return window.claude && window.claude.use ? window.claude.use(name) : Promise.resolve(null);
 }
-const S = { items: [], agents: [], projects: [], tasks: [], unread: [], personas: [] };
+const S = { items: [], agents: [], projects: [], tasks: [], unread: [], personas: [], directives: [] };
 // Delete buttons armed by a first click (key -> time); a second click within 5 seconds deletes.
 const armed = {};
 const isArmed = (key) => armed[key] && Date.now() - armed[key] < 5000;
@@ -834,6 +868,19 @@ function violations(it) {
   return v;
 }
 
+
+// A short fingerprint of what a card asks, so an answer is tied to the exact version shown.
+function cardSig(it) {
+  const s = JSON.stringify([it.title || '', arr(it.bullets), it.recommendation || '', arr(it.recommendations), it.commit || '', it.revision || '']);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return String(h >>> 0);
+}
+const URGENCY_RANK = { now: 0, today: 1, info: 2 };
+// Version of the hub rules this page was built with (tools/build.mjs fills it in).
+const PAGE_RULES_REV = '279e307dbb';
+// One id per open page, used as the holder of short card locks.
+const PAGE_ID = Math.random().toString(36).slice(2, 10);
 // ---------- rendering ----------
 
 // Running: seen in the last 30 minutes, resting until it is woken (its session is alive and the
@@ -844,6 +891,16 @@ function isRunning(a) {
   if (Date.now() - ms(a.last_seen) < STALE_MIN * 60000) return true;
   if (a.state === 'resting' && a.session_id) return true;
   return a.state !== 'delivered' && !!a.next_check_at && ms(a.next_check_at) + 10 * 60000 > Date.now();
+}
+
+// Working: busy right now (seen in the last 30 minutes and not resting). Running counts use this;
+// isRunning above means the session is alive and decides whether a start button shows.
+function isWorking(a) { return a.state !== 'stopped' && a.state !== 'resting' && a.state !== 'delivered' && Date.now() - ms(a.last_seen) < STALE_MIN * 60000; }
+// Cost of an agent across every session it has had: earlier sessions are kept in sessions_cost
+// when a fresh session replaces one, so spend never goes down.
+function agentCost(a) {
+  const prior = Object.entries(a.sessions_cost || {}).filter(([k]) => k !== a.session_id).reduce((t, [, v]) => t + (Number(v) || 0), 0);
+  return prior + (Number(a.cost_usd) || 0);
 }
 
 // ---------- one-click start: cloud sessions through the Claude Code connector ----------
@@ -1009,7 +1066,12 @@ async function startAgent(agent) {
     const id = (pl.ccr && pl.ccr.id) || pl.id || pl.session_id;
     if (!id) throw { code: 'tool_error', message: 'it did not return a session' };
     const rec = { session_id: id, session_url: `https://claude.ai/code/${id}`, started_at: new Date().toISOString(), state: 'started', fresh_next: false };
-    if (a.session_id && a.session_id !== id) rec.previous_session_id = a.session_id;
+    if (a.session_id && a.session_id !== id) {
+      // Keep what the old session cost, so the project's spend stays cumulative.
+      rec.previous_session_id = a.session_id;
+      rec.sessions_cost = Object.assign({}, a.sessions_cost || {}, { [a.session_id]: Number(a.cost_usd) || 0 });
+      rec.cost_usd = 0;
+    }
     try { await db.doc(`agents/${agent}`).update(rec); } catch (x) { await db.doc(`agents/${agent}`).set(Object.assign({ agent, project: a.project || '', role }, rec)); }
   } catch (e) {
     startErr[agent] = startMessage(e);
@@ -1038,14 +1100,17 @@ async function fillEnvPicker() {
 
 // One plain-words state per agent, for the problems view.
 function agentState(a, waitingOnYou) {
+  const pending = typeof waitingOnYou === 'number' ? waitingOnYou : (waitingOnYou ? 1 : 0);
+  const decisions = pending ? ` · ${pending} decision${pending === 1 ? '' : 's'} pending` : '';
   if (a.state === 'stopped') return { key: 'stopped', label: 'Stopped' };
   if (a.state === 'delivered' && !(Date.now() - ms(a.last_seen) < STALE_MIN * 60000)) return { key: 'done', label: 'Done' };
   if (neverCheckedIn(a)) return { key: 'stalled', label: 'Never started' };
   if (isAsleep(a)) return { key: 'stalled', label: 'Stalled' };
   if (isLimited(a)) return { key: 'stalled', label: 'Usage limit' };
-  if (waitingOnYou) return { key: 'you', label: 'Waiting on you' };
+  // Busy beats waiting: a builder on T-5 with a card about T-7 is working, with a decision pending.
+  if (isWorking(a)) return { key: 'working', label: `Working${a.current_task ? ` on ${a.current_task}` : ''}${decisions}` };
+  if (pending) return { key: 'you', label: 'Waiting on you' };
   if (!a.last_seen && !a.started_at) return { key: 'idle', label: 'Not started' };
-  if (Date.now() - ms(a.last_seen) < STALE_MIN * 60000) return { key: 'working', label: 'Working' };
   if (a.next_check_at && ms(a.next_check_at) > Date.now()) return { key: 'resting', label: `Resting until ${hhmm(a.next_check_at)}` };
   if (a.state === 'resting') return { key: 'resting', label: a.fresh_next ? 'Resting (fresh session on next wake)' : 'Resting until there is work' };
   return { key: 'idle', label: 'Idle' };
@@ -1053,19 +1118,21 @@ function agentState(a, waitingOnYou) {
 
 function renderAgents() {
   const el = document.getElementById('agents');
-  document.getElementById('agents-count').textContent = S.agents.length ? `${S.agents.filter(isRunning).length} of ${S.agents.length} running` : '';
+  document.getElementById('agents-count').textContent = S.agents.length ? `${S.agents.filter(isWorking).length} of ${S.agents.length} working` : '';
   if (!S.agents.length) return;
-  const openBy = new Set(S.items.filter((i) => i.needs_me && i.status === 'open').map((i) => i.agent));
+  const openN = {};
+  for (const i of S.items) if (i.needs_me && i.status === 'open') openN[i.agent] = (openN[i.agent] || 0) + 1;
   // Summary line: problems first, so a stalled agent is visible at a glance.
   const counts = {};
-  for (const a of S.agents) { const k = agentState(a, openBy.has(a.agent)).key; counts[k] = (counts[k] || 0) + 1; }
+  for (const a of S.agents) { const k = agentState(a, openN[a.agent] || 0).key; counts[k] = (counts[k] || 0) + 1; }
   const order = [['stalled', 'stalled'], ['you', 'waiting on you'], ['working', 'working'], ['resting', 'resting'], ['idle', 'idle'], ['stopped', 'stopped'], ['done', 'done']];
   const summary = order.filter(([k]) => counts[k]).map(([k, l]) => `<span class="st st-${k}">${counts[k]} ${l}</span>`).join('');
   const sumEl = document.getElementById('agents-summary');
   if (sumEl) sumEl.innerHTML = summary;
   el.innerHTML = S.agents.slice().sort((a, b) => String(a.agent).localeCompare(String(b.agent))).map((a) => {
     const running = isRunning(a);
-    const waiting = openBy.has(a.agent);
+    const st = agentState(a, openN[a.agent] || 0);
+    const waiting = st.key === 'you';
     const when = running ? ago(a.last_seen) : ms(a.last_seen) ? `idle, ${ago(a.last_seen)}` : 'not started';
     const sub = `${esc(a.project || '')}${a.role ? ` · ${esc(a.role)}` : ''}${a.current_task ? ` · ${esc(a.current_task)}` : ''}`;
     const pending = S.unread.filter((x) => x.agent === a.agent).length;
@@ -1074,7 +1141,7 @@ function renderAgents() {
       : a.state === 'delivered' && !running ? '<p>Delivered</p>'
       : a.last_status_title ? `<p title="${esc(a.last_status_title)}">${esc(a.last_status_title)}</p>` : '';
     const open = Object.prototype.hasOwnProperty.call(msgDrafts, a.agent);
-    const st = agentState(a, waiting);
+    const wakeLine = wakeErr[a.agent] ? `<div class="error wake-err" role="alert">Couldn't wake ${esc(a.agent)} (${esc(wakeErr[a.agent])}). <button class="link" data-rewake="${esc(a.agent)}">Retry</button></div>` : '';
     const nudge = st.key === 'stalled' && !isLimited(a) && a.session_id && triggerOn && mcp
       ? `<div class="agent-links">${nudged[a.agent] ? '<span class="hint" role="status">Nudged</span>' : `<button class="link" data-nudge="${esc(a.agent)}">Nudge</button>`}</div>` : '';
     return `<div class="agent st-row-${st.key}">
@@ -1082,14 +1149,26 @@ function renderAgents() {
         <button class="agent-name" data-filter-agent="${esc(a.agent)}" title="Show only this agent">${esc(a.agent)}</button>
         <span class="agent-when">${when}</span></div>
       <p><span class="st st-${st.key}">${esc(st.label)}</span> ${sub}</p>${third}
-      ${nudge}
+      ${nudge}${wakeLine}
+      ${threadHtml(a)}
       ${cloudHtml(a, running)}
-      ${open ? `<div class="row"><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="Message to ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`
+      ${open ? `<div class="row"><select class="msg-kind" data-msg-kind="${esc(a.agent)}" aria-label="Kind of message">${[['ask', 'Ask'], ['instruct', 'Instruct'], ['pause', 'Pause']].map(([v, l]) => `<option value="${v}"${(msgKind[a.agent] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="${{ ask: 'Ask', instruct: 'Instruct', pause: 'What to pause' }[msgKind[a.agent] || 'ask']} ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`
         : `<div><button class="link" data-msg-open="${esc(a.agent)}">Message</button></div>`}
     </div>`;
   }).join('');
 }
 
+
+// The CEO's last messages to an agent with where each one is: Queued, Picked up or Replied.
+const KIND_WORD = { ask: 'Ask', instruct: 'Instruct', pause: 'Pause' };
+function threadHtml(a) {
+  const mine = arr(S.directives).filter((d) => d.to === a.agent && d.from === 'ceo').sort((x, y) => ms(y.timestamp) - ms(x.timestamp)).slice(0, 3);
+  if (!mine.length) return '';
+  return `<ul class="thread">${mine.map((d) => {
+    const st = d.reply ? 'Replied' : d.read ? 'Picked up' : wakeErr[a.agent] ? "Couldn't wake" : 'Queued';
+    return `<li><span class="st st-${d.reply ? 'working' : d.read ? 'resting' : wakeErr[a.agent] ? 'stalled' : 'idle'}">${esc(st)}</span> <span class="hint">${esc(KIND_WORD[d.kind] || 'Instruct')} · ${esc(ago(d.timestamp))}</span><br>${esc(d.text)}${d.reply ? `<br><span class="reply">${esc(a.agent)}: ${esc(d.reply)}</span>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
 const SKILLS = ['none', 'basic', 'average', 'advanced', 'expert'];
 const DEVICES = ['phone', 'tablet', 'desktop'];
 
@@ -1186,7 +1265,7 @@ const budgetDrafts = {};
 const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toFixed(2)}`;
 
 function projectSpent(p) {
-  return S.agents.filter((a) => a.project === p.name).reduce((t, a) => t + (Number(a.cost_usd) || 0), 0);
+  return S.agents.filter((a) => a.project === p.name).reduce((t, a) => t + agentCost(a), 0);
 }
 
 function costHtml(p) {
@@ -1235,8 +1314,8 @@ async function refreshCosts() {
 // One line per project: what is happening right now.
 function statusLine(p, tasks) {
   const ag = S.agents.filter((a) => a.project === p.name);
-  const running = ag.filter(isRunning).length;
-  const parts = [`${running} of ${ag.length} agent${ag.length === 1 ? '' : 's'} running`];
+  const running = ag.filter(isWorking).length;
+  const parts = [`${running} of ${ag.length} agent${ag.length === 1 ? '' : 's'} working`];
   const asleep = ag.filter(isAsleep).length;
   if (asleep) parts.push(`<strong>${asleep} asleep</strong>`);
   const doing = tasks.filter((t) => t.status === 'in-progress');
@@ -1277,14 +1356,14 @@ function renderProjects() {
         <div class="cards">
           <p><strong>In scope:</strong> ${arr(p.scope).map(esc).join('; ') || 'not set yet'}</p>
           ${arr(p.never).length ? `<p><strong>Never:</strong> ${arr(p.never).map(esc).join('; ')}</p>` : ''}
-          <ul class="tasks">${tasks.map((t) => `<li><span class="tid">${esc(t.id)}</span><span>${esc(t.title)}</span><span class="tstatus ${esc(t.status)}">${esc(label[t.status] || t.status)}${t.owner ? ` · ${esc(t.owner)}` : ''}${t.pending_owner ? ` → ${esc(t.pending_owner)}` : ''}${checksText(t)}</span>${githubHtml(t)}</li>`).join('')}</ul>
+          <ul class="tasks">${tasks.map((t) => `<li><span class="tid">${esc(t.id)}</span><span>${esc(t.title)}</span><span class="tstatus ${esc(t.status)}">${esc(label[t.status] || t.status)}${t.owner ? ` · ${esc(t.owner)}` : ''}${t.pending_owner ? ` → ${esc(t.pending_owner)}` : ''}${checksText(t)}${openBlockers(t).length ? ' · <strong>waits on a decision</strong>' : ''}${t.parked ? ' · parked' : ''}</span>${githubHtml(t)}</li>`).join('')}</ul>
         </div>
       </details>
       ${profilesHtml(p)}
       <div class="team-actions">
         <button type="button" class="btn" data-team="plan" data-project="${esc(p.name)}" title="The lead runs a round table with product, architecture, design and security viewpoints, then posts the plan with the options weighed">Planning session</button>
         <button type="button" class="btn" data-team="review" data-project="${esc(p.name)}" title="Product, design, security and QA viewpoints review the latest delivery, design or preview and post one combined verdict">Team review</button>
-        <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you 5 to 8 sharp questions, then rewrites the brief">Sharpen my brief</button>
+        <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you the 5 questions that matter most, then rewrites the brief">Sharpen my brief</button>
         <button type="button" class="btn" data-run-audit="${esc(p.name)}">Run code audit</button>
       </div>
       <p class="hint" id="pmsg-${esc(p.name)}" hidden></p>
@@ -1316,26 +1395,35 @@ function progressHtml(p) {
   const ag = S.agents.filter((a) => a.project === p.name);
   const byName = Object.fromEntries(ag.map((a) => [a.agent, a]));
   const steps = [];
-  const plan = items.filter((i) => /^plan\b/i.test(i.title || '') && ['approval', 'question'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const isGate = (i, key, re) => ['approval', 'question'].includes(i.type) && (i.checkpoint ? i.checkpoint === key : re.test(i.title || ''));
+  const plan = items.filter((i) => isGate(i, 'plan', /^plan\b/i)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
   const phase = p.phase || 'planning';
-  if (phase !== 'planning' || (plan && plan.answer && plan.answer.decision === 'approve')) {
-    steps.push({ state: 'done', text: `Plan approved${plan && plan.answer ? ` (${hhmm(plan.answer.at)})` : ''}` });
+  const planD = plan && plan.answer && plan.answer.decision;
+  if (planD === 'approve') {
+    steps.push({ state: 'done', text: `Plan approved by you${plan.answer.at ? ` (${hhmm(plan.answer.at)})` : ''}` });
   } else if (plan && plan.status === 'open') {
     steps.push({ state: 'you', text: 'Plan waiting for you in Needs you' });
+  } else if (!plan && p.size === 'quick') {
+    steps.push({ state: 'done', text: 'No plan card (quick fix)' });
+  } else if (!plan && phase !== 'planning') {
+    steps.push({ state: 'now', text: 'Plan: no plan card on record. Ask the lead to post it.' });
+  } else if (plan && planD && planD !== 'approve') {
+    steps.push({ state: 'now', text: `Plan: being reworked after your ${DECISION_LABEL[planD] ? DECISION_LABEL[planD].toLowerCase() : 'answer'}` });
   } else {
     const lead = byName[p.lead] || ag.find((a) => roleOf(a.agent) === 'lead');
     steps.push({ state: 'now', text: `Plan: the lead is writing it${lead && lead.doing ? ` (${lead.doing})` : ''}` });
   }
   const newApp = p.kind && p.kind !== 'other';
-  const gate = (re) => items.filter((i) => re.test(i.title || '') && ['approval', 'question'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+  const gate = (re, key) => items.filter((i) => isGate(i, key, re)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
   const gateStep = (g, label, todo) => {
     const d = g && g.answer && g.answer.decision;
-    if (d === 'approve' || d === 'auto' || (g && g.status === 'auto_resolved')) return { state: 'done', text: `${label} approved` };
+    if (d === 'approve') return { state: 'done', text: `${label} approved by you` };
+    if (d === 'auto' || (g && g.status === 'auto_resolved')) return { state: 'done', text: `${label}: proceeded on the agent's recommendation (no answer in 4 hours)` };
     if (g && g.status === 'open') return { state: 'you', text: `${label} waiting for you in Needs you` };
     if (g) return { state: 'now', text: `${label}: being reworked after your ${DECISION_LABEL[d] ? DECISION_LABEL[d].toLowerCase() : 'answer'}` };
     return newApp ? { state: 'todo', text: todo } : null;
   };
-  const design = gateStep(gate(/^design\b/i), 'Design', 'Design for you to approve');
+  const design = gateStep(gate(/^design\b/i, 'design'), 'Design', 'Design for you to approve');
   if (design) steps.push(design);
   for (const t of tasks) {
     const title = `${t.id} ${t.title || ''}`.trim();
@@ -1353,9 +1441,10 @@ function progressHtml(p) {
       continue;
     }
     const waits = arr(t.depends_on).filter((d) => { const dt = tasks.find((x) => x.id === d); return dt && dt.status !== 'done'; });
-    steps.push({ state: 'todo', text: `${title}${waits.length ? ` (after ${waits.join(', ')})` : ''}` });
+    const held = openBlockers(t).length ? ' (waits on your decision)' : '';
+    steps.push({ state: 'todo', text: `${title}${waits.length ? ` (after ${waits.join(', ')})` : ''}${held}` });
   }
-  const preview = gateStep(gate(/^preview\b|\bfirst preview\b/i), 'First preview', 'First preview link for you to try');
+  const preview = gateStep(gate(/^preview\b|\bfirst preview\b/i, 'preview'), 'First preview', 'First preview link for you to try');
   if (preview) steps.push(preview);
   const delivery = items.filter((i) => i.type === 'delivery').sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
   const ship = p.live_url ? ' and press Ship it' : '';
@@ -1370,12 +1459,24 @@ function progressHtml(p) {
   }
   const current = steps.findIndex((s) => s.state !== 'done');
   const stepNo = current === -1 ? steps.length : current + 1;
-  const running = ag.filter(isRunning).length;
   const asleep = ag.filter(isAsleep).length;
   const limited = ag.filter(isLimited).length;
   const need = items.filter((i) => i.needs_me && i.status === 'open' && !isSnoozed(i)).length;
   const icon = { done: '✓', now: '●', you: '!', todo: '○' };
-  const foot = [`${running} of ${ag.length} agents working`];
+  const foot = [`${ag.filter(isWorking).length} of ${ag.length} agents working`];
+  // Ready work nobody has picked up while its owner is free: lost work shows here even when every
+  // agent has a recent heartbeat. Planned pauses and budget stops are not counted.
+  if (!p.paused && !p.budget_paused) {
+    const busyFiles = new Set(tasks.filter((t) => t.status === 'in-progress').flatMap((t) => arr(t.files)));
+    const idle = tasks.filter((t) => taskEligible(t, tasks) && !arr(t.files).some((f) => busyFiles.has(f))).filter((t) => {
+      const o = byName[t.owner];
+      return !o || !(isWorking(o) && o.current_task);
+    }).sort((x, y) => ms(x.ready_at || x.updated_at) - ms(y.ready_at || y.updated_at));
+    if (idle.length) {
+      const t = idle[0]; const o = byName[t.owner];
+      foot.push(`<strong>${idle.length} ready, not picked up</strong> (oldest ${esc(t.id)}, ${esc(ago(t.ready_at || t.updated_at))}; ${o ? `${esc(t.owner)} ${esc(agentState(o).label.toLowerCase())}` : 'no owner'})`);
+    }
+  }
   if (asleep) foot.push(`<strong>${asleep} asleep</strong>`);
   if (limited) foot.push(`<strong>${limited} stopped on a usage limit</strong>`);
   foot.push(need ? `<strong>${need} need${need === 1 ? 's' : ''} you</strong>` : 'nothing needs you');
@@ -1390,6 +1491,22 @@ function renderProgress() {
   const list = S.projects.filter((p) => p.phase !== 'complete' || (p.live_url && !(p.live_check && p.live_check.ok))).sort((a, b) => PRIO_RANK[a.priority || 'P2'] - PRIO_RANK[b.priority || 'P2']);
   document.getElementById('progress-block').hidden = !list.length;
   document.getElementById('progress').innerHTML = list.map(progressHtml).join('');
+}
+
+// Task readiness, shared by the page and described in the protocol (section 4).
+function openBlockers(t) {
+  return arr(t.blocked_by).filter((b) => {
+    const id = b && typeof b === 'object' ? b.id : b;
+    const it = S.items.find((i) => i.id === id);
+    if (it) return it.needs_me && it.status === 'open';
+    return !(b && typeof b === 'object' && b.resolved);
+  });
+}
+function taskEligible(t, tasks) {
+  if (t.status !== 'ready-for-dev') return false;
+  const all = tasks || S.tasks;
+  const depsDone = arr(t.depends_on).every((d) => { const x = all.find((y) => y.id === d || y.id === `${t.project}--${d}`); return !x || x.status === 'done'; });
+  return depsDone && !openBlockers(t).length;
 }
 function bulletsHtml(it) {
   const b = arr(it.bullets);
@@ -1429,17 +1546,74 @@ function attachmentsHtml(it) {
   return out.join('');
 }
 
+// Evidence on a delivery. Structured results (proof.tests = {result: 'pass'}) win; a free-text
+// line only counts when it names the check and reads as a pass ("Tests failed" never does).
+const FAIL_WORDS = /\b(fail(ed|ing|s|ure)?|pending|skipped|not run|errors?|red|todo|missing|blocked|broken)\b/i;
+function evidence(it, kind) {
+  const p = (it.proof && it.proof[kind]) || null;
+  if (p) { const r = typeof p === 'object' ? p.result : p; return { ok: r === 'pass', text: (typeof p === 'object' && p.summary) || String(r || '') }; }
+  const re = { tests: /test|e2e|playwright|vitest|jest/i, security: /security|sweep/i, ci: /\bci\b/i }[kind];
+  const line = arr(it.verification).find((v) => re.test(v));
+  if (!line) return { ok: false, text: '' };
+  return { ok: !FAIL_WORDS.test(String(line).replace(/\b0 (failed|failures|errors?|critical|high)\b/gi, '')), text: line };
+}
+function taskPassed(t) { return t.status === 'done' && arr(t.checks_required).every((k) => (t.checks || {})[k] && t.checks[k].result === 'pass'); }
+const releaseTasks = (project) => S.tasks.filter((t) => t.project === project && t.status !== 'backlog');
+// Ship it only for the lead's final release card of one commit, with every check passed.
+function shipCheck(it) {
+  const proj = S.projects.find((p) => p.name === it.project) || {};
+  const why = [];
+  if (it.type !== 'delivery') why.push('not a delivery');
+  if (!it.release) why.push('not the lead\'s final release card');
+  else if (proj.lead && it.agent !== proj.lead) why.push('not posted by the lead');
+  if (!it.commit) why.push('no release commit');
+  const tasks = releaseTasks(it.project);
+  const passed = tasks.filter(taskPassed).length;
+  if (!tasks.length || passed < tasks.length) why.push(`${passed} of ${tasks.length} tasks passed their checks`);
+  if (!evidence(it, 'tests').ok) why.push('tests not passing');
+  if (!evidence(it, 'security').ok) why.push('no passed security sweep');
+  const ci = it.proof && it.proof.ci ? (it.proof.ci.result || it.proof.ci) : it.pr && it.pr.ci;
+  if (ci && ci !== 'pass') why.push(`CI ${ci}`);
+  if (it.pr && it.pr.merged) why.push('already merged');
+  return { ok: !why.length, why };
+}
+
+// Tasks a decision holds up: from the card's own list and from tasks' blocked_by.
+function heldTasks(it) {
+  const held = new Set(arr(it.blocks).map((x) => String(x).split(' ')[0]));
+  for (const t of S.tasks) if (t.status !== 'done' && arr(t.blocked_by).some((b) => (b && typeof b === 'object' ? b.id : b) === it.id)) held.add(t.id);
+  return [...held];
+}
+// The last blocker: every other path in the project has run out, so this card now holds the team up.
+function lastBlocker(it) {
+  if (!(it.needs_me && it.status === 'open') || !heldTasks(it).length) return false;
+  const tasks = S.tasks.filter((t) => t.project === it.project);
+  return !tasks.some((t) => ['in-progress', 'review'].includes(t.status) || taskEligible(t, tasks));
+}
+function effUrgency(it) { return lastBlocker(it) ? 'now' : (it.urgency || (it.priority === 'high' ? 'now' : 'today')); }
+function blocksHtml(it) {
+  const held = heldTasks(it);
+  const cont = arr(it.continues).map((x) => String(x).split(' ')[0]);
+  if (!held.length && !cont.length && !it.if_no_answer) return '';
+  const bits = [{ now: 'Now', today: 'Today', info: 'Info' }[effUrgency(it)]];
+  if (lastBlocker(it)) bits.push('Last blocker');
+  if (held.length) bits.push(`${held.join(', ')} wait${held.length === 1 ? 's' : ''}`);
+  if (cont.length) bits.push(`${cont.join(', ')} continue${cont.length === 1 ? 's' : ''}`);
+  return `<p class="blocks">${bits.map(esc).join(' · ')}${it.if_no_answer ? `<br><span class="hint">If you do not answer: ${esc(it.if_no_answer)}</span>` : ''}</p>`;
+}
+
 // Proof of work: what a delivery shows before the CEO ships it. Each line is checked by the page.
 function proofHtml(it) {
-  const ver = arr(it.verification);
-  const tasks = S.tasks.filter((t) => t.project === it.project);
-  const passed = tasks.filter((t) => t.status === 'done' && arr(t.checks_required).every((k) => (t.checks || {})[k] && t.checks[k].result === 'pass'));
+  const tasks = releaseTasks(it.project);
+  const passed = tasks.filter(taskPassed);
   const shots = arr(it.attachments).filter((a) => a && a.kind === 'image');
   const preview = it.preview_url || (it.pr && it.pr.url) || arr(it.links)[0];
+  const tests = evidence(it, 'tests');
+  const sec = evidence(it, 'security');
   const rows = [
-    [ver.some((v) => /test|e2e|playwright|vitest|jest/i.test(v)), 'Tests ran', ver.find((v) => /test|e2e|playwright|vitest|jest/i.test(v))],
+    [tests.ok, 'Tests passed', tests.text],
     [tasks.length > 0 && passed.length === tasks.length, 'Every task passed its checks', tasks.length ? `${passed.length} of ${tasks.length} tasks` : 'no tasks recorded'],
-    [ver.some((v) => /security|sweep|audit/i.test(v)), 'Security sweep', ver.find((v) => /security|sweep|audit/i.test(v))],
+    [sec.ok, 'Security sweep passed', sec.text],
     [!!preview, 'Something to click through', preview ? host(preview) : ''],
     [shots.length > 0, 'Screenshots', shots.length ? `${shots.length} attached` : ''],
   ];
@@ -1448,15 +1622,18 @@ function proofHtml(it) {
     <ul>${rows.map(([ok, label, detail]) => `<li class="${ok ? 'yes' : 'no'}"><span class="mark" aria-hidden="true">${ok ? '✓' : '–'}</span><span>${esc(label)}${detail ? `<span class="hint"> · ${esc(detail)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
 }
 
+let REPLACED = new Set();
 function cardHtml(it, opts) {
   opts = opts || {};
+  const superseded = REPLACED.has(it.id);
   const meta = [TYPE_LABEL[it.type] || it.type, it.agent, it.project, ago(it.timestamp)];
   if (it.type === 'handover' && it.to_agent) meta.splice(2, 0, `to ${it.to_agent}`);
   if (it.task) meta.push(`task ${it.task}`);
   if (it.reply_to) meta.push('follow-up');
+  if (superseded) meta.push('replaced by a newer version');
   const parts = [`<h3>${esc(it.title)}</h3>`,
     `<p class="meta"><span class="chip">${esc(TYPE_LABEL[it.type] || it.type)}</span>${it.needs_me && it.status === 'open' && projectPrio(it.project) === 'P1' ? '<span class="chip soft">P1 project</span>' : ''}${it.priority === 'high' ? '<span class="chip hot">High priority</span>' : ''}${it.change ? `<span class="chip soft">Scope change: ${esc(it.change)}</span>` : ''}<span>${meta.slice(1).map(esc).join(' · ')}</span></p>`,
-    bulletsHtml(it)];
+    bulletsHtml(it), blocksHtml(it)];
   const links = arr(it.links);
   if (links.length) parts.push(`<ul>${links.map((l) => { const u = safeUrl(l); return `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>` : esc(l)}</li>`; }).join('')}</ul>`);
   const gh = githubHtml(it);
@@ -1464,7 +1641,9 @@ function cardHtml(it, opts) {
   if (arr(it.verification).length) parts.push(`<ul class="evidence">${arr(it.verification).map((v) => `<li>${esc(v)}</li>`).join('')}</ul>`);
   if (it.type === 'delivery' && it.status === 'open') parts.push(proofHtml(it));
   parts.push(attachmentsHtml(it));
-  const open = it.needs_me && it.status === 'open';
+  // A replaced card is read-only everywhere, search results included: answer the newer version.
+  const open = it.needs_me && it.status === 'open' && !superseded;
+  if (superseded && it.needs_me && it.status === 'open') parts.push('<p class="hint">Replaced by a newer version of this card. Answer that one.</p>');
   const batched = arr(it.recommendations).length > 1;
   if (it.recommendation && !(batched && open)) parts.push(`<div class="rec"><strong>Recommendation:</strong> ${esc(it.recommendation)}</div>`);
   if (batched && open) parts.push('<div class="rec"><strong>Approve</strong> accepts every numbered recommendation above.</div>');
@@ -1473,19 +1652,22 @@ function cardHtml(it, opts) {
   if (hasHidden(it)) parts.push('<p class="violation">Hidden characters were removed from this card. They can hide instructions from you: read it carefully before you approve.</p>');
   if (open) {
     if (it.reversible === true && !it.change) {
-      const left = until(it.auto_proceed_at || new Date(ms(it.timestamp) + 4 * 3600e3).toISOString());
-      parts.push(`<p class="timer">${left ? `Agent proceeds with its recommendation in ${left} if you do not answer.` : 'Past 4 hours: the agent may proceed with its recommendation.'}</p>`);
+      const at = it.auto_proceed_at || new Date(ms(it.timestamp) + 4 * 3600e3).toISOString();
+      const left = until(at);
+      parts.push(`<p class="timer">${left ? `If you do not answer, the agent may go ahead with its recommendation after ${esc(hhmm(at))} (in ${left}), the next time it works.` : 'Past 4 hours: the agent goes ahead with its recommendation the next time it works, unless you answer first.'}</p>`);
     } else parts.push('<p class="timer">Not reversible: the agent waits for you.</p>');
+    const ship = it.type === 'delivery' ? shipCheck(it) : null;
     const off = saving[it.id] ? ' disabled' : '';
     const pend = pendingAct[it.id];
     if (pend) parts.push(`<div class="undo" role="status"><span>${esc(DECISION_LABEL[pend.action] || pend.action)}: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
     else parts.push(`<div class="actions">
-      ${it.type === 'delivery' ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>Approve</button>`}
+      ${ship && ship.ok ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>${ship ? 'Accept' : 'Approve'}</button>`}
       <button class="btn" data-fb-open="${esc(it.id)}"${off}>Feedback</button>
       <button class="btn" data-act="more_info" data-id="${esc(it.id)}"${off}>More info</button>
       <button class="btn" data-act="reject" data-id="${esc(it.id)}"${off}>Not approved</button>
       ${isSnoozed(it) ? `<button class="btn" data-wake="${esc(it.id)}">Wake now</button>` : `<select class="snooze" data-snooze="${esc(it.id)}" aria-label="Snooze this card"${off}><option value="">Snooze</option><option value="1h">1 hour</option><option value="3h">3 hours</option><option value="tomorrow">Tomorrow 9:00</option><option value="monday">Monday 9:00</option></select>`}</div>`);
-    if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}.</p>`);
+    if (ship && !ship.ok && !pend) parts.push(`<p class="hint">Ship it unlocks on the lead's final release card: ${esc(ship.why.join(', '))}. Accept only records that you saw it.</p>`);
+    if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}. Snoozing only hides the card here${it.reversible === true && !it.change ? '; the 4-hour clock keeps running' : ''}.</p>`);
     if (saving[it.id]) parts.push('<p class="hint" role="status">Saving your answer...</p>');
     if (saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
     if (Object.prototype.hasOwnProperty.call(drafts, it.id) && !pend) {
@@ -1503,10 +1685,12 @@ function cardHtml(it, opts) {
     parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? (roleOf(it.agent || '') === 'lead' ? '. The watchdog wakes the lead within the hour' : '. The lead takes it over on its next check') : ''}.</span>` : ''}</p>`);
   }
   const proj = S.projects.find((p) => p.name === it.project) || {};
-  const shippable = opts.ack && it.type === 'delivery' && it.status === 'open' && !(it.pr && it.pr.merged) && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
+  const shipC = opts.ack && it.type === 'delivery' && it.status === 'open' ? shipCheck(it) : null;
+  const shippable = shipC && shipC.ok && !superseded && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
   const shipPend = shippable && pendingAct[it.id];
   if (shipPend) parts.push(`<div class="undo" role="status"><span>Ship it: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
-  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges, deploys and checks ${esc(host(proj.live_url))} shows the change.</p>` : ''}`);
+  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges commit ${esc(String(it.commit).slice(0, 7))}, deploys it and checks ${esc(host(proj.live_url))} shows the change.</p>` : shipC && it.release && !shipC.ok ? `<p class="hint">Not ready to ship: ${esc(shipC.why.join(', '))}.</p>` : ''}`);
+  if (opts.ack && saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
   if (opts.idea) parts.push(`<div class="actions">${it.status === 'kept' ? '<span class="count">Kept for after the build</span>' : `<button class="btn" data-act="keep_idea" data-id="${esc(it.id)}">Keep for later</button>`}<button class="btn" data-act="acknowledge" data-id="${esc(it.id)}">Drop</button></div>`);
   const closed = !open && !opts.ack && !opts.idea && it.status !== 'info';
   return `<article class="card${open ? ' needs' : ''}${closed ? ' closed' : ''}" id="card-${esc(it.id)}" data-card="${esc(it.id)}">${parts.join('')}</article>`;
@@ -1593,19 +1777,31 @@ function renderSetup() {
   document.getElementById('setup-list').innerHTML = steps.map(([ok, title, how]) => `<li class="${ok ? 'done' : 'todo'}"><span class="mark" aria-hidden="true">${ok ? '✓' : ''}</span><span><strong>${esc(title)}</strong>${ok ? '' : `<br><span class="hint">${esc(how)}</span>`}</span></li>`).join('');
 }
 
+let rulesRev = null; // revision of config/protocol in this hub's database
+function renderRulesBanner() {
+  const el = document.getElementById('rules-banner');
+  if (!el) return;
+  const stale = !window.HUB_DEMO && rulesRev !== null && !/PLACEHOLDER/.test(PAGE_RULES_REV) && rulesRev !== PAGE_RULES_REV;
+  el.hidden = !stale;
+  if (stale) el.innerHTML = `This hub's rules (version ${esc(rulesRev || 'unknown')}) are older than this page (version ${esc(PAGE_RULES_REV)}). Agents follow the rules in the hub, so new behavior is not active yet. Ask Claude Code: "Update the Agent Hub rules in ${esc(HUB_URL)} from the repo and show me what changes."`;
+}
+
 function render() {
   renderSetup();
+  renderRulesBanner();
   applyFocus();
   setTimeout(showLinkedCard, 0);
   pickProject();
   renderTabs();
-  const keep = { items: S.items, agents: S.agents, projects: S.projects, tasks: S.tasks, unread: S.unread, personas: S.personas };
-  const replaced = clean(searchQ).trim() ? new Set() : replacedIds(keep.items);
+  const keep = { items: S.items, agents: S.agents, projects: S.projects, tasks: S.tasks, unread: S.unread, personas: S.personas, directives: S.directives };
+  REPLACED = replacedIds(keep.items);
+  // Search shows replaced cards too, read-only; everywhere else they are hidden.
+  const replaced = clean(searchQ).trim() ? new Set() : REPLACED;
   S.items = keep.items.filter((i) => !replaced.has(i.id));
   if (curProject) {
     const mine = (x) => (x.project || '') === curProject;
     S.items = S.items.filter(mine); S.agents = keep.agents.filter(mine); S.projects = keep.projects.filter((p) => p.name === curProject);
-    S.tasks = keep.tasks.filter(mine); S.unread = keep.unread.filter(mine); S.personas = keep.personas.filter(mine);
+    S.tasks = keep.tasks.filter(mine); S.unread = keep.unread.filter(mine); S.personas = keep.personas.filter(mine); S.directives = arr(keep.directives).filter(mine);
   }
   try { renderView(); } finally { Object.assign(S, keep); }
 }
@@ -1617,10 +1813,12 @@ function renderView() {
   renderFilters(); renderAgents(); renderProjects(); renderDigest(); renderProgress();
   const items = S.items.filter(passes);
   const allItems = S.items; // Needs you, deliveries, flags and ideas are never hidden by filters
-  const openNeeds = allItems.filter((i) => i.needs_me && i.status === 'open');
+  const openNeeds = allItems.filter((i) => i.needs_me && i.status === 'open' && !REPLACED.has(i.id));
   const snoozedList = openNeeds.filter(isSnoozed).sort((x, y) => ms(x.snoozed_until) - ms(y.snoozed_until));
+  // Urgency first (now, today, info; a last blocker counts as now), then project priority.
   const needs = openNeeds.filter((i) => !isSnoozed(i)).sort((x, y) =>
-    (PRIO_RANK[projectPrio(x.project)] - PRIO_RANK[projectPrio(y.project)])
+    (URGENCY_RANK[effUrgency(x)] - URGENCY_RANK[effUrgency(y)])
+    || (PRIO_RANK[projectPrio(x.project)] - PRIO_RANK[projectPrio(y.project)])
     || ((x.priority === 'high' ? 0 : 1) - (y.priority === 'high' ? 0 : 1))
     || (ms(x.timestamp) - ms(y.timestamp)));
   const deliveries = allItems.filter((i) => i.type === 'delivery' && i.status === 'open');
@@ -1639,8 +1837,8 @@ function renderView() {
   const badge = document.getElementById('needs-count');
   badge.textContent = all;
   document.getElementById('tile-needs').classList.toggle('hot', all > 0);
-  document.getElementById('t-running').textContent = S.agents.filter(isRunning).length;
-  document.getElementById('t-running-label').textContent = S.agents.length ? `of ${S.agents.length} agents running` : 'Agents running';
+  document.getElementById('t-running').textContent = S.agents.filter(isWorking).length;
+  document.getElementById('t-running-label').textContent = S.agents.length ? `of ${S.agents.length} agents working` : 'Agents working';
   document.getElementById('t-deliveries').textContent = S.items.filter((i) => i.type === 'delivery' && i.status === 'open').length;
   document.getElementById('t-ideas').textContent = S.items.filter((i) => i.type === 'idea' && ['parked', 'kept'].includes(i.status)).length;
   document.title = all ? `(${all}) ${BASE_TITLE}` : BASE_TITLE;
@@ -1693,13 +1891,16 @@ const UNDO_MS = window.HUB_UNDO_MS || 5000; // tests shorten it
 const pendingAct = {};
 function queueAct(id, action, text) {
   if (pendingAct[id] || saving[id] || uploading[id]) return;
-  const timer = setTimeout(() => { delete pendingAct[id]; act(id, action, text); }, UNDO_MS);
-  pendingAct[id] = { action, text, timer };
+  // Remember the exact card shown at the click: a card that changes before the save is not answered.
+  const shown = S.items.find((i) => i.id === id);
+  const sig = shown ? cardSig(shown) : null;
+  const timer = setTimeout(() => { delete pendingAct[id]; act(id, action, text, sig); }, UNDO_MS);
+  pendingAct[id] = { action, text, timer, sig };
   render();
 }
 function undoAct(id) { const p = pendingAct[id]; if (!p) return; clearTimeout(p.timer); delete pendingAct[id]; render(); }
 // Leaving the page sends what is still waiting rather than dropping it.
-addEventListener('pagehide', () => { for (const [id, p] of Object.entries(pendingAct)) { clearTimeout(p.timer); delete pendingAct[id]; act(id, p.action, p.text); } });
+addEventListener('pagehide', () => { for (const [id, p] of Object.entries(pendingAct)) { clearTimeout(p.timer); delete pendingAct[id]; act(id, p.action, p.text, p.sig); } });
 
 function isSnoozed(it) { return !!(it.snoozed_until && ms(it.snoozed_until) > Date.now()); }
 function snoozeTime(choice) {
@@ -1746,6 +1947,11 @@ function saveMessage(e) {
   if (code === 'quota_exceeded') return 'The hub database is full. Delete old items at the bottom of the page, then try again.';
   if (NO_SAVE.includes(code)) { showPermBanner(); return `Not saved: this page may not save to its database (${code}). Use "Allow saving" at the top, then try again.`; }
   if (code === 'not_saved') return 'Not saved: the database did not keep your answer. Reload the page and try again.';
+  if (code === 'busy') return 'Not saved: this card is being answered right now (another device or the agent). Wait a moment, then reload.';
+  if (code === 'already_decided') return 'Not saved: this card was already decided (on another device or by the agent). Nothing changed.';
+  if (code === 'changed') return 'Not saved: the card changed after you clicked. Read the new version, then answer again.';
+  if (code === 'replaced') return 'Not saved: a newer version of this card exists. Answer that one.';
+  if (code === 'not_shippable') return `Not shipped: ${(e && e.message) || 'the release is not ready'}.`;
   return `Not saved (${code}). Try again.`;
 }
 
@@ -1761,26 +1967,45 @@ async function write(fn) {
 // empty session instead.) Best effort: the agent's next check picks the work up anyway.
 // One wake per agent per two minutes: the agent reads every unread answer and directive when it
 // runs, so several quick answers become one run instead of several.
+// The gap starts only after a wake went through; a failed wake stays visible and is retried (up
+// to 3 tries), and a Retry button wakes again at once.
 const WAKE_GAP_MS = 2 * 60000;
 const lastWake = {};
+const wakeErr = {};
+const wakeTries = {};
+const wakeBusy = {};
 async function wakeAgent(name, force) {
   const a = S.agents.find((x) => x.agent === name);
-  if (!triggerOn || !mcp || !a || !a.session_id) return;
+  if (!triggerOn || !mcp || !a || !a.session_id) return false;
   const now = Date.now();
-  if (!force && ((lastWake[name] && now - lastWake[name] < WAKE_GAP_MS) || (a.wake_at && now - ms(a.wake_at) < WAKE_GAP_MS))) return;
-  lastWake[name] = now;
-  // An agent that handed over (fresh_next) gets a new session that starts from its memory doc,
-  // instead of reloading a long transcript on every wake.
-  if (a.fresh_next) { await startAgent(name); return; }
+  if (wakeBusy[name]) return true;
+  if (!force && ((lastWake[name] && now - lastWake[name] < WAKE_GAP_MS) || (a.wake_at && now - ms(a.wake_at) < WAKE_GAP_MS && !a.wake_error))) return true;
+  wakeBusy[name] = true;
   try {
-    await mcp.callTool(CC, 'create_trigger', { name: `Wake ${a.agent}`, persistent_session_id: a.session_id, initiation: 'human_request',
-      run_once_at: new Date(now + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      prompt: 'Agent Hub: the CEO answered or sent you work. Run your next loop iteration now.' });
-    if (db) { try { await db.doc(`agents/${name}`).update({ wake_at: new Date(now).toISOString() }); } catch (x) { /* best effort */ } }
-  } catch (e) { /* the agent's own next check reads it */ }
+    // An agent that handed over (fresh_next) gets a new session that starts from its memory doc,
+    // instead of reloading a long transcript on every wake.
+    if (a.fresh_next) {
+      await startAgent(name);
+      if (startErr[name]) throw { code: 'start_failed', message: startErr[name] };
+    } else {
+      await mcp.callTool(CC, 'create_trigger', { name: `Wake ${a.agent}`, persistent_session_id: a.session_id, initiation: 'human_request',
+        run_once_at: new Date(now + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        prompt: 'Agent Hub: the CEO answered or sent you work. Run your next loop iteration now.' });
+    }
+    lastWake[name] = Date.now(); delete wakeErr[name]; wakeTries[name] = 0;
+    if (db) { try { await db.doc(`agents/${name}`).update({ wake_at: new Date().toISOString(), wake_error: null }); } catch (x) { /* best effort */ } }
+    return true;
+  } catch (e) {
+    wakeErr[name] = (e && (e.code || e.message)) || 'error';
+    wakeTries[name] = (wakeTries[name] || 0) + 1;
+    if (db) { try { await db.doc(`agents/${name}`).update({ wake_failed_at: new Date().toISOString(), wake_error: wakeErr[name] }); } catch (x) { /* best effort */ } }
+    if (wakeTries[name] < 3) setTimeout(() => { if (wakeErr[name]) wakeAgent(name, true); }, (window.HUB_WAKE_RETRY_MS || 30000) * wakeTries[name]);
+    return false;
+  } finally { delete wakeBusy[name]; render(); }
 }
+function isReplaced(id) { return replacedIds(S.items).has(id); }
 
-async function act(id, action, text) {
+async function act(id, action, text, sig) {
   const it = S.items.find((i) => i.id === id);
   if (!it || !db || saving[id]) return;
   text = clean(text || '').trim();
@@ -1794,11 +2019,35 @@ async function act(id, action, text) {
       if (action === 'feedback') perQ = parsePerNumber(text);
       const proj = S.projects.find((p) => p.name === it.project) || {};
       const to = action === 'ship' && proj.lead ? proj.lead : it.agent;
+      // One decision per card version: lock the card briefly (two devices, or an agent's 4-hour
+      // default, cannot both decide it), read it again and check it is still the card you saw.
+      const ref = db.doc(`items/${id}`);
+      if (typeof ref.acquire === 'function') {
+        let lock = null;
+        try { lock = await ref.acquire({ holder: `page-${PAGE_ID}`, ttlMs: 15000 }); } catch (x) { lock = null; }
+        if (lock && lock.acquired === false) throw { code: 'busy' };
+      }
+      const cur = await ref.get();
+      const c = cur.exists ? Object.assign({ id }, cur.data()) : null;
+      if (!c || c.status !== 'open' || (!c.needs_me && c.type !== 'delivery')) throw { code: 'already_decided' };
+      if (sig && cardSig(c) !== sig) throw { code: 'changed' };
+      if (isReplaced(id)) throw { code: 'replaced' };
+      if (action === 'ship') { const sc = shipCheck(c); if (!sc.ok) throw { code: 'not_shippable', message: sc.why.join(', ') }; }
+      const prior = await db.doc(`answers/${id}`).get();
+      if (prior.exists && prior.data().decision !== 'auto') throw { code: 'already_decided' };
       await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
-        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files }));
+        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files,
+        card_sig: cardSig(c), commit: action === 'ship' ? (c.commit || null) : null }));
       const check = await db.doc(`answers/${id}`).get();
       if (!check.exists) throw { code: 'not_saved' };
-      await write(() => db.doc(`items/${id}`).update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files } }));
+      // The card is the record the page shows. If it cannot be updated, remove the answer again,
+      // so an agent never acts on a decision the page reports as not saved.
+      try {
+        await write(() => ref.update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files, card_sig: cardSig(c) } }));
+      } catch (e2) {
+        try { await db.doc(`answers/${id}`).delete(); } catch (x) { /* best effort */ }
+        throw e2;
+      }
       delete drafts[id]; delete fbFiles[id];
       wakeAgent(to);
     } else if (action === 'acknowledge') {
@@ -1844,6 +2093,7 @@ function newHubRequest(p) {
     `Brief:`, p.brief].join('\n');
 }
 const msgOffer = {}; // agent -> message text that read like a new project
+const msgKind = {};  // agent -> ask | instruct | pause
 async function sendMessage(agent, btn) {
   const text = clean(msgDrafts[agent] || '').trim();
   if (!text || !db) return;
@@ -1852,8 +2102,8 @@ async function sendMessage(agent, btn) {
   btn.disabled = true;
   try {
     const ag = S.agents.find((a) => a.agent === agent) || {};
-    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', text, timestamp: new Date().toISOString(), read: false });
-    wakeAgent(agent);
+    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind: msgKind[agent] || 'ask', text, timestamp: new Date().toISOString(), read: false });
+    wakeAgent(agent, true);
     delete msgDrafts[agent];
     render();
   } catch (e) { btn.disabled = false; btn.textContent = 'Retry'; }
@@ -1885,6 +2135,12 @@ document.getElementById('add-form').addEventListener('submit', async (e) => {
   if (!name || !brief || !agents.length) { err.textContent = 'Give the project a name, at least one agent and a brief.'; err.hidden = false; return; }
   if (S.projects.some((p) => p.name === name)) { err.textContent = `A project called ${name} already exists. Pick another name.`; err.hidden = false; return; }
   const role = roleOf;
+  const leads = agents.filter((a) => role(a) === 'lead');
+  if (leads.length !== 1) { err.textContent = `A team needs exactly one lead (an agent whose name starts with "lead"); this team has ${leads.length}.`; err.hidden = false; return; }
+  const dup = agents.find((a, i) => agents.indexOf(a) !== i);
+  if (dup) { err.textContent = `Two agents are called ${dup}. Give each agent its own name.`; err.hidden = false; return; }
+  const taken = agents.find((a) => S.agents.some((x) => x.agent === a));
+  if (taken) { err.textContent = `An agent called ${taken} already exists in this hub. Pick another name.`; err.hidden = false; return; }
   // One project per hub: a hub that already has a project hands the new one to Claude, which
   // publishes a fresh hub page for it (docs/NEW-PROJECT.md).
   const single = window.HUB_SINGLE_PROJECT !== undefined ? window.HUB_SINGLE_PROJECT : !window.HUB_DEMO;
@@ -1915,7 +2171,9 @@ document.getElementById('add-form').addEventListener('submit', async (e) => {
         <button type="button" class="btn primary" data-start-all="${esc(name)}">Start ${agents.length} agent${agents.length === 1 ? '' : 's'} in the cloud</button>
         <p class="hint" id="start-all-msg" role="status"></p></div>
       <details><summary>Or start them yourself</summary>` : '';
-    out.innerHTML = `<h3>${esc(name)} is ready</h3>${cloud}
+    const checkers = agents.filter((a) => ['checker', 'reviewer', 'codex'].includes(role(a)));
+    const cover = checkers.length ? `<p class="hint">Independent checks: ${esc(checkers.join(', '))}.</p>` : '<p class="hint">No checker or reviewer in this team: the lead runs the code check itself, so checks are not independent. Add a checker for independent checks.</p>';
+    out.innerHTML = `<h3>${esc(name)} is ready</h3>${cover}${cloud}
       <p class="note">For each agent, open a new Claude Code session${repo ? ` on ${esc(repo)}` : ''} (claude.ai/code, the desktop app or a terminal), switch it to auto mode so it can write to this page, and paste its line. The lead starts by writing the plan; you approve it in Needs you.</p>
       <ol class="steps">${agents.map((a) => `<li>${esc(a)} (${role(a)})${copy(startLine(a, role(a), name, repo))}</li>`).join('')}</ol>${mcp || startBlocked ? '</details>' : ''}
       <button type="button" class="link" id="add-another">Add another project</button>`;
@@ -1977,6 +2235,7 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.filterAgent) { filters.agent = filters.agent === t.dataset.filterAgent ? '' : t.dataset.filterAgent; saveFilters(); render(); return; }
   if (t.dataset.msgOpen) { msgDrafts[t.dataset.msgOpen] = ''; render(); const i = document.querySelector(`[data-msg-input="${CSS.escape(t.dataset.msgOpen)}"]`); if (i) i.focus(); return; }
   if (t.dataset.msgSend) { sendMessage(t.dataset.msgSend, t); return; }
+  if (t.dataset.rewake) { wakeTries[t.dataset.rewake] = 0; wakeAgent(t.dataset.rewake, true); return; }
   if (t.dataset.jump) { const el = document.getElementById(t.dataset.jump); if (el) { const d = el.querySelector('details'); if (d) d.open = true; el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } return; }
   if (t.id === 'bc-toggle') { const p = document.getElementById('bc-panel'); p.hidden = !p.hidden; document.getElementById('add-panel').hidden = true; if (!p.hidden) document.getElementById('bc-text').focus(); return; }
   if (t.id === 'bc-cancel') { document.getElementById('bc-panel').hidden = true; return; }
@@ -2018,7 +2277,7 @@ document.addEventListener('click', async (e) => {
     const ask = {
       plan: ['Planning session', 'Run a planning session (protocol section 10): a round table of product, architecture, design and security viewpoints on the brief, then post the plan card with the options weighed and why you chose one.'],
       review: ['Team review', 'Run a team review (protocol section 10) of the latest delivery, design or preview: product, design, security and QA viewpoints, then one approval card with the combined verdict and the fixes you recommend.'],
-      brief: ['Sharpen my brief', 'Sharpen the brief (protocol section 10): post ONE question card with 5 to 8 numbered questions about users, edge cases, scope and success, each with your recommended answer. After the answer, rewrite the brief and show the new version in a status card.'],
+      brief: ['Sharpen my brief', 'Sharpen the brief (protocol section 10): post ONE question card with the 5 numbered questions that matter most (users, edge cases, scope, success), each with your recommended answer. After the answer, rewrite the brief and show the new version in a status card.'],
     }[t.dataset.team];
     t.disabled = true;
     try { const to = await directProject(project, 'lead', ask[1]); projectMsg(project, `${ask[0]} requested from ${to}.`); }
@@ -2106,6 +2365,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'env-pick') { try { localStorage.setItem('hub-env', e.target.value); } catch (x) { /* storage blocked */ } return; }
   const t = e.target;
   if (t.dataset && t.dataset.pf && t.tagName === 'SELECT') (pfDrafts[t.dataset.pf] = pfDrafts[t.dataset.pf] || {})[t.dataset.field] = t.value;
+  if (t.dataset && t.dataset.msgKind) { msgKind[t.dataset.msgKind] = t.value; render(); }
 });
 
 document.addEventListener('input', (e) => {
@@ -2230,6 +2490,9 @@ function subscribe(path, key, query) {
   subscribe('tasks', 'tasks', (c) => c.limit(1000));
   subscribe('answers', 'unread', (c) => c.where('read', '==', false).limit(500));
   subscribe('personas', 'personas', (c) => c.limit(500));
+  subscribe('directives', 'directives', (c) => c.orderBy('timestamp', 'desc').limit(300));
+  // Which version of the rules this hub's agents read, to flag a hub that needs an update.
+  db.doc('config/protocol').get().then((d) => { rulesRev = d.exists ? String(d.data().revision || '') : null; render(); }).catch(() => {});
   // Phone alert level: agents read config/alerts before they push a notification.
   db.doc('config/alerts').onSnapshot((d) => {
     const lv = (d.exists && d.data().level) || 'important';
