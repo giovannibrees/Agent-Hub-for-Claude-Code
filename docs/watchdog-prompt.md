@@ -62,7 +62,7 @@ Overview page: OVERVIEW_URL (its `hubs` collection lists every project hub in `h
      and 6). Follow them for this whole session. The CEO only reads the hub, never this chat.
      Then `get` agents/<agent> and `update` it with `session_id`, `started_at`, `previous_session_id` (the old one),
      `sessions_cost` (its existing map plus the old session id mapped to its `cost_usd`), `cost_usd: 0`,
-     `fresh_next: false`, `coord_woke_at` and `coord_wakes` as for `wake`.
+     `fresh_next: false`, and `coord_woke_at`, `coord_wakes` and `coord_last` as for `wake`.
    - `alert`: `get` config/alert-relay on that hub for `trigger_id` and call `fire_trigger` once with it and `text` set
      to the action's `text`. When the action has `item`, `get` items/<item> and `update` it with
      `{"last_blocker_alerted_at": "<now>", "urgency": "now"}`.
