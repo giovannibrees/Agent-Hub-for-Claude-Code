@@ -117,6 +117,18 @@ async function refreshCosts() {
   if (!costsOn || !db || costsBusy) return;
   if (!S.agents.length) return; // the agents snapshot calls this again once it arrives
   costsBusy = true; costsRun = true;
+  // One ledger per agent keyed by session id. A session replaced without the page (by the
+  // coordinator or an agent) still has its cost fetched once and kept.
+  for (const a of S.agents.filter((x) => x.previous_session_id && !Object.prototype.hasOwnProperty.call(x.sessions_cost || {}, x.previous_session_id))) {
+    try {
+      const r = await mcp.callTool(CC, 'get_session', { session_id: a.previous_session_id }, { cache: false });
+      const sess = (r.payload || {}).ccr || r.payload || {};
+      const usd = Number(((sess.external_metadata || {}).usage || {}).cost_usd);
+      const ledger = Object.assign({}, a.sessions_cost || {}, { [a.previous_session_id]: Number.isFinite(usd) ? Math.round(usd * 100) / 100 : 0 });
+      a.sessions_cost = ledger;
+      await db.doc(`agents/${a.agent}`).update({ sessions_cost: ledger });
+    } catch (e) { /* next refresh */ }
+  }
   for (const a of S.agents.filter((x) => x.session_id)) {
     try {
       const r = await mcp.callTool(CC, 'get_session', { session_id: a.session_id }, { cache: false });
@@ -172,7 +184,7 @@ function renderProjects() {
     const seg = tasks.length ? order.filter((st) => n[st]).map((st) => `<span class="${st}" style="width:${(n[st] / tasks.length) * 100}%"></span>`).join('') : '';
     return `<div class="project">
       <div class="project-top"><h3>${esc(p.name)}</h3><span class="chip${p.phase === 'building' ? ' soft' : ''}">${esc(p.phase || 'planning')}</span></div>
-      <p class="pstatus">${statusLine(p, tasks)}</p>
+      <p class="pstatus">${p.paused ? `<strong>Paused</strong> · ${S.agents.filter((a) => a.project === p.name && a.state === 'paused').length} of ${S.agents.filter((a) => a.project === p.name).length} agents at a safe checkpoint · ` : ''}${statusLine(p, tasks)}</p>
       ${stoppedCount(p.name) && (startBlocked || !mcp) ? `<div class="start-row"><button type="button" class="btn" data-copy-start="${esc(p.name)}">Copy start request</button><span class="hint">${stoppedCount(p.name)} agent${stoppedCount(p.name) === 1 ? '' : 's'} not running. Paste it into a Claude Code session to start ${stoppedCount(p.name) === 1 ? 'it' : 'them'}.</span></div>` : ''}
       <label class="prio" for="prio-${esc(p.name)}">Priority <select id="prio-${esc(p.name)}" data-prio="${esc(p.name)}">${['P1', 'P2', 'P3'].map((v) => `<option${(p.priority || 'P2') === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       ${costHtml(p)}
@@ -194,6 +206,7 @@ function renderProjects() {
         <button type="button" class="btn" data-team="review" data-project="${esc(p.name)}" title="Product, design, security and QA viewpoints review the latest delivery, design or preview and post one combined verdict">Team review</button>
         <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you the 5 questions that matter most, then rewrites the brief">Sharpen my brief</button>
         <button type="button" class="btn" data-run-audit="${esc(p.name)}">Run code audit</button>
+        <button type="button" class="btn" data-pause-project="${esc(p.name)}" data-pause="${p.paused ? '0' : '1'}">${p.paused ? 'Resume project' : 'Pause project'}</button>
       </div>
       <p class="hint" id="pmsg-${esc(p.name)}" hidden></p>
     </div>`;
@@ -323,17 +336,37 @@ function renderProgress() {
 }
 
 // Task readiness, shared by the page and described in the protocol (section 4).
+// A decision blocker clears only when the step is authorized: approved (or the four-hour default)
+// on the newest version of the card. More info, feedback and rejection keep it blocking until the
+// agent posts a revised card that is approved, or removes the blocker after an approved
+// alternative. An unknown card or task counts as unresolved.
+function newestVersion(id) {
+  let cur = S.items.find((i) => i.id === id);
+  for (let n = 0; cur && n < 20; n++) {
+    const next = S.items.filter((i) => i.reply_to === cur.id && ['approval', 'question', 'delivery'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+    if (!next) break;
+    cur = next;
+  }
+  return cur;
+}
+function decisionCleared(id) {
+  const it = newestVersion(id);
+  if (!it) return false;
+  const d = it.answer && it.answer.decision;
+  return d === 'approve' || d === 'auto' || it.status === 'auto_resolved';
+}
 function openBlockers(t) {
   return arr(t.blocked_by).filter((b) => {
+    if (b && typeof b === 'object' && b.resolved) return false;
     const id = b && typeof b === 'object' ? b.id : b;
-    const it = S.items.find((i) => i.id === id);
-    if (it) return it.needs_me && it.status === 'open';
-    return !(b && typeof b === 'object' && b.resolved);
+    const type = b && typeof b === 'object' ? b.type : 'decision';
+    if (type === 'decision' || S.items.some((i) => i.id === id)) return !decisionCleared(id);
+    return true;
   });
 }
 function taskEligible(t, tasks) {
   if (t.status !== 'ready-for-dev') return false;
   const all = tasks || S.tasks;
-  const depsDone = arr(t.depends_on).every((d) => { const x = all.find((y) => y.id === d || y.id === `${t.project}--${d}`); return !x || x.status === 'done'; });
+  const depsDone = arr(t.depends_on).every((d) => { const x = all.find((y) => y.id === d || y.id === `${t.project}--${d}`); return !!x && x.status === 'done'; });
   return depsDone && !openBlockers(t).length;
 }

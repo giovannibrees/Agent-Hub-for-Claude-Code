@@ -871,14 +871,17 @@ function violations(it) {
 
 // A short fingerprint of what a card asks, so an answer is tied to the exact version shown.
 function cardSig(it) {
-  const s = JSON.stringify([it.title || '', arr(it.bullets), it.recommendation || '', arr(it.recommendations), it.commit || '', it.revision || '']);
+  // Everything the CEO reviews on the card: a change to any of it needs a new decision.
+  const att = arr(it.attachments).map((a) => (typeof a === 'string' ? a : [a.url || a.id || '', a.name || '']));
+  const s = JSON.stringify([it.title || '', arr(it.bullets), it.recommendation || '', arr(it.recommendations), it.commit || '', it.target || '',
+    it.revision || '', arr(it.colors), att, arr(it.verification), it.proof || null, arr(it.links), it.preview_url || '', it.change || '', it.reversible === true]);
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return String(h >>> 0);
 }
 const URGENCY_RANK = { now: 0, today: 1, info: 2 };
 // Version of the hub rules this page was built with (tools/build.mjs fills it in).
-const PAGE_RULES_REV = '279e307dbb';
+const PAGE_RULES_REV = 'b80e9b1821';
 // One id per open page, used as the holder of short card locks.
 const PAGE_ID = Math.random().toString(36).slice(2, 10);
 // ---------- rendering ----------
@@ -1103,6 +1106,8 @@ function agentState(a, waitingOnYou) {
   const pending = typeof waitingOnYou === 'number' ? waitingOnYou : (waitingOnYou ? 1 : 0);
   const decisions = pending ? ` · ${pending} decision${pending === 1 ? '' : 's'} pending` : '';
   if (a.state === 'stopped') return { key: 'stopped', label: 'Stopped' };
+  if (a.state === 'paused') return { key: 'stopped', label: `Paused at a safe checkpoint${a.paused_task ? ` (${a.paused_task})` : ''}` };
+  if (a.pause_requested_at) return { key: 'working', label: 'Pausing: finishing to a safe checkpoint' };
   if (a.state === 'delivered' && !(Date.now() - ms(a.last_seen) < STALE_MIN * 60000)) return { key: 'done', label: 'Done' };
   if (neverCheckedIn(a)) return { key: 'stalled', label: 'Never started' };
   if (isAsleep(a)) return { key: 'stalled', label: 'Stalled' };
@@ -1141,6 +1146,8 @@ function renderAgents() {
       : a.state === 'delivered' && !running ? '<p>Delivered</p>'
       : a.last_status_title ? `<p title="${esc(a.last_status_title)}">${esc(a.last_status_title)}</p>` : '';
     const open = Object.prototype.hasOwnProperty.call(msgDrafts, a.agent);
+    const storedFail = !wakeErr[a.agent] && a.wake_error && ms(a.wake_failed_at) > ms(a.wake_at) && !((lastWake[a.agent] || 0) > ms(a.wake_failed_at)) ? a.wake_error : '';
+    if (storedFail) wakeErr[a.agent] = storedFail;
     const wakeLine = wakeErr[a.agent] ? `<div class="error wake-err" role="alert">Couldn't wake ${esc(a.agent)} (${esc(wakeErr[a.agent])}). <button class="link" data-rewake="${esc(a.agent)}">Retry</button></div>` : '';
     const nudge = st.key === 'stalled' && !isLimited(a) && a.session_id && triggerOn && mcp
       ? `<div class="agent-links">${nudged[a.agent] ? '<span class="hint" role="status">Nudged</span>' : `<button class="link" data-nudge="${esc(a.agent)}">Nudge</button>`}</div>` : '';
@@ -1149,7 +1156,7 @@ function renderAgents() {
         <button class="agent-name" data-filter-agent="${esc(a.agent)}" title="Show only this agent">${esc(a.agent)}</button>
         <span class="agent-when">${when}</span></div>
       <p><span class="st st-${st.key}">${esc(st.label)}</span> ${sub}</p>${third}
-      ${nudge}${wakeLine}
+      ${nudge}${wakeLine}${a.state === 'paused' || a.pause_requested_at ? `<div class="agent-links"><button class="link" data-resume-agent="${esc(a.agent)}">Resume</button></div>` : ''}
       ${threadHtml(a)}
       ${cloudHtml(a, running)}
       ${open ? `<div class="row"><select class="msg-kind" data-msg-kind="${esc(a.agent)}" aria-label="Kind of message">${[['ask', 'Ask'], ['instruct', 'Instruct'], ['pause', 'Pause']].map(([v, l]) => `<option value="${v}"${(msgKind[a.agent] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="${{ ask: 'Ask', instruct: 'Instruct', pause: 'What to pause' }[msgKind[a.agent] || 'ask']} ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`
@@ -1288,6 +1295,18 @@ async function refreshCosts() {
   if (!costsOn || !db || costsBusy) return;
   if (!S.agents.length) return; // the agents snapshot calls this again once it arrives
   costsBusy = true; costsRun = true;
+  // One ledger per agent keyed by session id. A session replaced without the page (by the
+  // coordinator or an agent) still has its cost fetched once and kept.
+  for (const a of S.agents.filter((x) => x.previous_session_id && !Object.prototype.hasOwnProperty.call(x.sessions_cost || {}, x.previous_session_id))) {
+    try {
+      const r = await mcp.callTool(CC, 'get_session', { session_id: a.previous_session_id }, { cache: false });
+      const sess = (r.payload || {}).ccr || r.payload || {};
+      const usd = Number(((sess.external_metadata || {}).usage || {}).cost_usd);
+      const ledger = Object.assign({}, a.sessions_cost || {}, { [a.previous_session_id]: Number.isFinite(usd) ? Math.round(usd * 100) / 100 : 0 });
+      a.sessions_cost = ledger;
+      await db.doc(`agents/${a.agent}`).update({ sessions_cost: ledger });
+    } catch (e) { /* next refresh */ }
+  }
   for (const a of S.agents.filter((x) => x.session_id)) {
     try {
       const r = await mcp.callTool(CC, 'get_session', { session_id: a.session_id }, { cache: false });
@@ -1343,7 +1362,7 @@ function renderProjects() {
     const seg = tasks.length ? order.filter((st) => n[st]).map((st) => `<span class="${st}" style="width:${(n[st] / tasks.length) * 100}%"></span>`).join('') : '';
     return `<div class="project">
       <div class="project-top"><h3>${esc(p.name)}</h3><span class="chip${p.phase === 'building' ? ' soft' : ''}">${esc(p.phase || 'planning')}</span></div>
-      <p class="pstatus">${statusLine(p, tasks)}</p>
+      <p class="pstatus">${p.paused ? `<strong>Paused</strong> · ${S.agents.filter((a) => a.project === p.name && a.state === 'paused').length} of ${S.agents.filter((a) => a.project === p.name).length} agents at a safe checkpoint · ` : ''}${statusLine(p, tasks)}</p>
       ${stoppedCount(p.name) && (startBlocked || !mcp) ? `<div class="start-row"><button type="button" class="btn" data-copy-start="${esc(p.name)}">Copy start request</button><span class="hint">${stoppedCount(p.name)} agent${stoppedCount(p.name) === 1 ? '' : 's'} not running. Paste it into a Claude Code session to start ${stoppedCount(p.name) === 1 ? 'it' : 'them'}.</span></div>` : ''}
       <label class="prio" for="prio-${esc(p.name)}">Priority <select id="prio-${esc(p.name)}" data-prio="${esc(p.name)}">${['P1', 'P2', 'P3'].map((v) => `<option${(p.priority || 'P2') === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       ${costHtml(p)}
@@ -1365,6 +1384,7 @@ function renderProjects() {
         <button type="button" class="btn" data-team="review" data-project="${esc(p.name)}" title="Product, design, security and QA viewpoints review the latest delivery, design or preview and post one combined verdict">Team review</button>
         <button type="button" class="btn" data-team="brief" data-project="${esc(p.name)}" title="The lead asks you the 5 questions that matter most, then rewrites the brief">Sharpen my brief</button>
         <button type="button" class="btn" data-run-audit="${esc(p.name)}">Run code audit</button>
+        <button type="button" class="btn" data-pause-project="${esc(p.name)}" data-pause="${p.paused ? '0' : '1'}">${p.paused ? 'Resume project' : 'Pause project'}</button>
       </div>
       <p class="hint" id="pmsg-${esc(p.name)}" hidden></p>
     </div>`;
@@ -1494,18 +1514,38 @@ function renderProgress() {
 }
 
 // Task readiness, shared by the page and described in the protocol (section 4).
+// A decision blocker clears only when the step is authorized: approved (or the four-hour default)
+// on the newest version of the card. More info, feedback and rejection keep it blocking until the
+// agent posts a revised card that is approved, or removes the blocker after an approved
+// alternative. An unknown card or task counts as unresolved.
+function newestVersion(id) {
+  let cur = S.items.find((i) => i.id === id);
+  for (let n = 0; cur && n < 20; n++) {
+    const next = S.items.filter((i) => i.reply_to === cur.id && ['approval', 'question', 'delivery'].includes(i.type)).sort((x, y) => ms(y.timestamp) - ms(x.timestamp))[0];
+    if (!next) break;
+    cur = next;
+  }
+  return cur;
+}
+function decisionCleared(id) {
+  const it = newestVersion(id);
+  if (!it) return false;
+  const d = it.answer && it.answer.decision;
+  return d === 'approve' || d === 'auto' || it.status === 'auto_resolved';
+}
 function openBlockers(t) {
   return arr(t.blocked_by).filter((b) => {
+    if (b && typeof b === 'object' && b.resolved) return false;
     const id = b && typeof b === 'object' ? b.id : b;
-    const it = S.items.find((i) => i.id === id);
-    if (it) return it.needs_me && it.status === 'open';
-    return !(b && typeof b === 'object' && b.resolved);
+    const type = b && typeof b === 'object' ? b.type : 'decision';
+    if (type === 'decision' || S.items.some((i) => i.id === id)) return !decisionCleared(id);
+    return true;
   });
 }
 function taskEligible(t, tasks) {
   if (t.status !== 'ready-for-dev') return false;
   const all = tasks || S.tasks;
-  const depsDone = arr(t.depends_on).every((d) => { const x = all.find((y) => y.id === d || y.id === `${t.project}--${d}`); return !x || x.status === 'done'; });
+  const depsDone = arr(t.depends_on).every((d) => { const x = all.find((y) => y.id === d || y.id === `${t.project}--${d}`); return !!x && x.status === 'done'; });
   return depsDone && !openBlockers(t).length;
 }
 function bulletsHtml(it) {
@@ -1551,7 +1591,12 @@ function attachmentsHtml(it) {
 const FAIL_WORDS = /\b(fail(ed|ing|s|ure)?|pending|skipped|not run|errors?|red|todo|missing|blocked|broken)\b/i;
 function evidence(it, kind) {
   const p = (it.proof && it.proof[kind]) || null;
-  if (p) { const r = typeof p === 'object' ? p.result : p; return { ok: r === 'pass', text: (typeof p === 'object' && p.summary) || String(r || '') }; }
+  if (p) {
+    const r = typeof p === 'object' ? p.result : p;
+    // Evidence for another commit is stale: it does not cover this release.
+    const stale = typeof p === 'object' && p.commit && it.commit && String(p.commit).slice(0, 7) !== String(it.commit).slice(0, 7);
+    return { ok: r === 'pass' && !stale, structured: true, text: `${(typeof p === 'object' && p.summary) || String(r || '')}${stale ? ' (for another commit)' : ''}` };
+  }
   const re = { tests: /test|e2e|playwright|vitest|jest/i, security: /security|sweep/i, ci: /\bci\b/i }[kind];
   const line = arr(it.verification).find((v) => re.test(v));
   if (!line) return { ok: false, text: '' };
@@ -1570,12 +1615,26 @@ function shipCheck(it) {
   const tasks = releaseTasks(it.project);
   const passed = tasks.filter(taskPassed).length;
   if (!tasks.length || passed < tasks.length) why.push(`${passed} of ${tasks.length} tasks passed their checks`);
-  if (!evidence(it, 'tests').ok) why.push('tests not passing');
-  if (!evidence(it, 'security').ok) why.push('no passed security sweep');
-  const ci = it.proof && it.proof.ci ? (it.proof.ci.result || it.proof.ci) : it.pr && it.pr.ci;
-  if (ci && ci !== 'pass') why.push(`CI ${ci}`);
+  // Only structured results for this commit authorize a release; free text explains, never approves.
+  const tests = evidence(it, 'tests'); const sec = evidence(it, 'security');
+  if (!tests.ok || !tests.structured) why.push('no passed test result for this commit');
+  if (!sec.ok || !sec.structured) why.push('no passed security sweep for this commit');
+  // The newest CI signal wins: a failing or running check on the pull request beats older card evidence.
+  const prCi = it.pr && it.pr.ci;
+  const proofCi = it.proof && it.proof.ci ? (it.proof.ci.result || it.proof.ci) : null;
+  if (prCi && prCi !== 'pass') why.push(`CI ${prCi}`);
+  else if (proofCi && proofCi !== 'pass') why.push(`CI ${proofCi}`);
+  const req = requirementGaps(it.project);
+  if (req.total && req.missing.length) why.push(`${req.missing.length} of ${req.total} requirements without evidence`);
   if (it.pr && it.pr.merged) why.push('already merged');
   return { ok: !why.length, why };
+}
+
+// Requirement tracing: each task's acceptance criteria can be {id, text, test, result, commit}.
+// A criterion has evidence when its test passed and names the merged commit.
+function requirementGaps(project) {
+  const crit = releaseTasks(project).flatMap((t) => arr(t.acceptance).filter((a) => a && typeof a === 'object' && a.id).map((a) => Object.assign({ task: t.id }, a)));
+  return { total: crit.length, missing: crit.filter((a) => !(a.result === 'pass' && a.commit)).map((a) => `${a.id} (${a.task})`) };
 }
 
 // Tasks a decision holds up: from the card's own list and from tasks' blocked_by.
@@ -1593,12 +1652,14 @@ function lastBlocker(it) {
 function effUrgency(it) { return lastBlocker(it) ? 'now' : (it.urgency || (it.priority === 'high' ? 'now' : 'today')); }
 function blocksHtml(it) {
   const held = heldTasks(it);
-  const cont = arr(it.continues).map((x) => String(x).split(' ')[0]);
+  const live = new Set(S.tasks.filter((t) => t.project === it.project && t.status !== 'done').map((t) => t.id));
+  const cont = arr(it.continues).map((x) => String(x).split(' ')[0]).filter((id) => live.has(id) || live.has(`${it.project}--${id}`));
   if (!held.length && !cont.length && !it.if_no_answer) return '';
   const bits = [{ now: 'Now', today: 'Today', info: 'Info' }[effUrgency(it)]];
-  if (lastBlocker(it)) bits.push('Last blocker');
+  const last = lastBlocker(it);
+  if (last) bits.push('Last blocker');
   if (held.length) bits.push(`${held.join(', ')} wait${held.length === 1 ? 's' : ''}`);
-  if (cont.length) bits.push(`${cont.join(', ')} continue${cont.length === 1 ? 's' : ''}`);
+  if (cont.length && !last) bits.push(`${cont.join(', ')} continue${cont.length === 1 ? 's' : ''}`);
   return `<p class="blocks">${bits.map(esc).join(' · ')}${it.if_no_answer ? `<br><span class="hint">If you do not answer: ${esc(it.if_no_answer)}</span>` : ''}</p>`;
 }
 
@@ -1610,10 +1671,12 @@ function proofHtml(it) {
   const preview = it.preview_url || (it.pr && it.pr.url) || arr(it.links)[0];
   const tests = evidence(it, 'tests');
   const sec = evidence(it, 'security');
+  const req = requirementGaps(it.project);
   const rows = [
-    [tests.ok, 'Tests passed', tests.text],
+    [tests.ok && tests.structured, 'Tests passed', tests.text],
     [tasks.length > 0 && passed.length === tasks.length, 'Every task passed its checks', tasks.length ? `${passed.length} of ${tasks.length} tasks` : 'no tasks recorded'],
-    [sec.ok, 'Security sweep passed', sec.text],
+    [sec.ok && sec.structured, 'Security sweep passed', sec.text],
+    [req.total > 0 && !req.missing.length, 'Every requirement has evidence', req.total ? `${req.total - req.missing.length} of ${req.total}${req.missing.length ? `; missing: ${req.missing.slice(0, 4).join(', ')}` : ''}` : 'requirements not traced'],
     [!!preview, 'Something to click through', preview ? host(preview) : ''],
     [shots.length > 0, 'Screenshots', shots.length ? `${shots.length} attached` : ''],
   ];
@@ -1661,12 +1724,13 @@ function cardHtml(it, opts) {
     const pend = pendingAct[it.id];
     if (pend) parts.push(`<div class="undo" role="status"><span>${esc(DECISION_LABEL[pend.action] || pend.action)}: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
     else parts.push(`<div class="actions">
-      ${ship && ship.ok ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>${ship ? 'Accept' : 'Approve'}</button>`}
+      ${ship && ship.ok ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : ship ? '' : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>Approve</button>`}
       <button class="btn" data-fb-open="${esc(it.id)}"${off}>Feedback</button>
       <button class="btn" data-act="more_info" data-id="${esc(it.id)}"${off}>More info</button>
       <button class="btn" data-act="reject" data-id="${esc(it.id)}"${off}>Not approved</button>
       ${isSnoozed(it) ? `<button class="btn" data-wake="${esc(it.id)}">Wake now</button>` : `<select class="snooze" data-snooze="${esc(it.id)}" aria-label="Snooze this card"${off}><option value="">Snooze</option><option value="1h">1 hour</option><option value="3h">3 hours</option><option value="tomorrow">Tomorrow 9:00</option><option value="monday">Monday 9:00</option></select>`}</div>`);
-    if (ship && !ship.ok && !pend) parts.push(`<p class="hint">Ship it unlocks on the lead's final release card: ${esc(ship.why.join(', '))}. Accept only records that you saw it.</p>`);
+    if (ship && ship.ok && !pend) parts.push(`<p class="hint">Ship it deploys commit <strong>${esc(String(it.commit).slice(0, 7))}</strong> to <strong>${esc(host(it.target || (S.projects.find((p) => p.name === it.project) || {}).live_url || ''))}</strong>.</p>`);
+    if (ship && !ship.ok && !pend) parts.push(`<p class="hint">Not ready to ship: ${esc(ship.why.join(', '))}. Use Feedback or More info to ask the lead; nothing is released from this card yet.</p>`);
     if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}. Snoozing only hides the card here${it.reversible === true && !it.change ? '; the 4-hour clock keeps running' : ''}.</p>`);
     if (saving[it.id]) parts.push('<p class="hint" role="status">Saving your answer...</p>');
     if (saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
@@ -1682,14 +1746,14 @@ function cardHtml(it, opts) {
     const un = unreadFor(it.id);
     const ans = S.unread.concat(S.answersAll || []).find((x) => x.item_id === it.id) || {};
     const af = arr(it.answer.attachments || ans.attachments);
-    parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? (roleOf(it.agent || '') === 'lead' ? '. The watchdog wakes the lead within the hour' : '. The lead takes it over on its next check') : ''}.</span>` : ''}</p>`);
+    parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? '. The coordinator delivers it within the hour' : ''}.</span>` : ''}</p>`);
   }
   const proj = S.projects.find((p) => p.name === it.project) || {};
   const shipC = opts.ack && it.type === 'delivery' && it.status === 'open' ? shipCheck(it) : null;
   const shippable = shipC && shipC.ok && !superseded && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
   const shipPend = shippable && pendingAct[it.id];
   if (shipPend) parts.push(`<div class="undo" role="status"><span>Ship it: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
-  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges commit ${esc(String(it.commit).slice(0, 7))}, deploys it and checks ${esc(host(proj.live_url))} shows the change.</p>` : shipC && it.release && !shipC.ok ? `<p class="hint">Not ready to ship: ${esc(shipC.why.join(', '))}.</p>` : ''}`);
+  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable ? `<p class="hint">Ship it deploys commit <strong>${esc(String(it.commit).slice(0, 7))}</strong> to <strong>${esc(host(it.target || proj.live_url || ''))}</strong> and checks the live site shows the change.</p>` : shipC && it.release && !shipC.ok ? `<p class="hint">Not ready to ship: ${esc(shipC.why.join(', '))}.</p>` : ''}`);
   if (opts.ack && saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
   if (opts.idea) parts.push(`<div class="actions">${it.status === 'kept' ? '<span class="count">Kept for after the build</span>' : `<button class="btn" data-act="keep_idea" data-id="${esc(it.id)}">Keep for later</button>`}<button class="btn" data-act="acknowledge" data-id="${esc(it.id)}">Drop</button></div>`);
   const closed = !open && !opts.ack && !opts.idea && it.status !== 'info';
@@ -1947,6 +2011,7 @@ function saveMessage(e) {
   if (code === 'quota_exceeded') return 'The hub database is full. Delete old items at the bottom of the page, then try again.';
   if (NO_SAVE.includes(code)) { showPermBanner(); return `Not saved: this page may not save to its database (${code}). Use "Allow saving" at the top, then try again.`; }
   if (code === 'not_saved') return 'Not saved: the database did not keep your answer. Reload the page and try again.';
+  if (code === 'unknown_outcome') return 'Not sure it saved: the connection dropped mid-save. Reload the page and check this card before answering again.';
   if (code === 'busy') return 'Not saved: this card is being answered right now (another device or the agent). Wait a moment, then reload.';
   if (code === 'already_decided') return 'Not saved: this card was already decided (on another device or by the agent). Nothing changed.';
   if (code === 'changed') return 'Not saved: the card changed after you clicked. Read the new version, then answer again.';
@@ -2023,9 +2088,10 @@ async function act(id, action, text, sig) {
       // default, cannot both decide it), read it again and check it is still the card you saw.
       const ref = db.doc(`items/${id}`);
       if (typeof ref.acquire === 'function') {
+        // A lock that cannot be confirmed is treated as taken: never decide without it.
         let lock = null;
-        try { lock = await ref.acquire({ holder: `page-${PAGE_ID}`, ttlMs: 15000 }); } catch (x) { lock = null; }
-        if (lock && lock.acquired === false) throw { code: 'busy' };
+        try { lock = await ref.acquire({ holder: `page-${PAGE_ID}`, ttlMs: 15000 }); } catch (x) { throw { code: 'busy' }; }
+        if (!lock || lock.acquired !== true) throw { code: 'busy' };
       }
       const cur = await ref.get();
       const c = cur.exists ? Object.assign({ id }, cur.data()) : null;
@@ -2035,17 +2101,23 @@ async function act(id, action, text, sig) {
       if (action === 'ship') { const sc = shipCheck(c); if (!sc.ok) throw { code: 'not_shippable', message: sc.why.join(', ') }; }
       const prior = await db.doc(`answers/${id}`).get();
       if (prior.exists && prior.data().decision !== 'auto') throw { code: 'already_decided' };
-      await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
-        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files,
-        card_sig: cardSig(c), commit: action === 'ship' ? (c.commit || null) : null }));
-      const check = await db.doc(`answers/${id}`).get();
-      if (!check.exists) throw { code: 'not_saved' };
-      // The card is the record the page shows. If it cannot be updated, remove the answer again,
-      // so an agent never acts on a decision the page reports as not saved.
+      // From the first write on, any failure removes the answer again, so an agent never acts on a
+      // decision the page reports as not saved. The card update comes last: it is the record.
+      let written = false;
       try {
+        await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
+          per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files,
+          card_sig: cardSig(c), commit: action === 'ship' ? (c.commit || null) : null, target: action === 'ship' ? (c.target || null) : null }));
+        written = true;
+        const check = await db.doc(`answers/${id}`).get();
+        if (!check.exists) throw { code: 'not_saved' };
         await write(() => ref.update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files, card_sig: cardSig(c) } }));
       } catch (e2) {
-        try { await db.doc(`answers/${id}`).delete(); } catch (x) { /* best effort */ }
+        if (written) {
+          let gone = false;
+          for (let n = 0; n < 3 && !gone; n++) { try { await db.doc(`answers/${id}`).delete(); gone = true; } catch (x) { /* retry */ } }
+          if (!gone) throw { code: 'unknown_outcome' };
+        }
         throw e2;
       }
       delete drafts[id]; delete fbFiles[id];
@@ -2102,7 +2174,9 @@ async function sendMessage(agent, btn) {
   btn.disabled = true;
   try {
     const ag = S.agents.find((a) => a.agent === agent) || {};
-    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind: msgKind[agent] || 'ask', text, timestamp: new Date().toISOString(), read: false });
+    const kind = msgKind[agent] || 'ask';
+    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind, task: kind === 'pause' ? (ag.current_task || null) : null, text, timestamp: new Date().toISOString(), read: false });
+    if (kind === 'pause') { try { await db.doc(`agents/${agent}`).update({ pause_requested_at: new Date().toISOString() }); } catch (x) { /* shown once the agent confirms */ } }
     wakeAgent(agent, true);
     delete msgDrafts[agent];
     render();
@@ -2187,6 +2261,29 @@ document.getElementById('add-form').addEventListener('submit', async (e) => {
   btn.disabled = false;
 });
 
+
+// Resume a paused agent: a directive it acts on, and the pause marks cleared.
+async function resumeAgent(agent) {
+  const ag = S.agents.find((a) => a.agent === agent);
+  if (!ag || !db) return;
+  await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind: 'resume', task: ag.paused_task || null, text: 'Resume your paused work from its checkpoint.', timestamp: new Date().toISOString(), read: false });
+  try { await db.doc(`agents/${agent}`).update({ pause_requested_at: null }); } catch (x) { /* best effort */ }
+  wakeAgent(agent, true);
+}
+// Pause or resume a whole project: the flag stops new claims (agents and the coordinator respect
+// it) and every agent gets a pause or resume message.
+async function setProjectPause(project, pause) {
+  if (!db) return;
+  const now = new Date().toISOString();
+  await db.doc(`projects/${project}`).update({ paused: !!pause, paused_at: pause ? now : null });
+  for (const a of S.agents.filter((x) => x.project === project && x.state !== 'stopped')) {
+    await db.collection('directives').add({ to: a.agent, project, from: 'ceo', via: 'page', kind: pause ? 'pause' : 'resume', task: null,
+      text: pause ? 'Pause the whole project at your next safe checkpoint.' : 'The project is resumed: carry on from your checkpoint.', timestamp: now, read: false });
+    if (pause) { try { await db.doc(`agents/${a.agent}`).update({ pause_requested_at: now }); } catch (x) { /* best effort */ } }
+    else { try { await db.doc(`agents/${a.agent}`).update({ pause_requested_at: null }); } catch (x) { /* best effort */ } }
+    wakeAgent(a.agent, true);
+  }
+}
 // Deleting needs a second click within 5 seconds; the first click only arms the button.
 function armDelete(btn, label) {
   const key = btn.dataset.delPersona ? `p:${btn.dataset.delPersona}` : btn.id;
@@ -2235,6 +2332,8 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.filterAgent) { filters.agent = filters.agent === t.dataset.filterAgent ? '' : t.dataset.filterAgent; saveFilters(); render(); return; }
   if (t.dataset.msgOpen) { msgDrafts[t.dataset.msgOpen] = ''; render(); const i = document.querySelector(`[data-msg-input="${CSS.escape(t.dataset.msgOpen)}"]`); if (i) i.focus(); return; }
   if (t.dataset.msgSend) { sendMessage(t.dataset.msgSend, t); return; }
+  if (t.dataset.resumeAgent) { resumeAgent(t.dataset.resumeAgent); return; }
+  if (t.dataset.pauseProject) { t.disabled = true; await setProjectPause(t.dataset.pauseProject, t.dataset.pause === '1'); t.disabled = false; return; }
   if (t.dataset.rewake) { wakeTries[t.dataset.rewake] = 0; wakeAgent(t.dataset.rewake, true); return; }
   if (t.dataset.jump) { const el = document.getElementById(t.dataset.jump); if (el) { const d = el.querySelector('details'); if (d) d.open = true; el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } return; }
   if (t.id === 'bc-toggle') { const p = document.getElementById('bc-panel'); p.hidden = !p.hidden; document.getElementById('add-panel').hidden = true; if (!p.hidden) document.getElementById('bc-text').focus(); return; }

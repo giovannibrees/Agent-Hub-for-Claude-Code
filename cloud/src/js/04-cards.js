@@ -41,7 +41,12 @@ function attachmentsHtml(it) {
 const FAIL_WORDS = /\b(fail(ed|ing|s|ure)?|pending|skipped|not run|errors?|red|todo|missing|blocked|broken)\b/i;
 function evidence(it, kind) {
   const p = (it.proof && it.proof[kind]) || null;
-  if (p) { const r = typeof p === 'object' ? p.result : p; return { ok: r === 'pass', text: (typeof p === 'object' && p.summary) || String(r || '') }; }
+  if (p) {
+    const r = typeof p === 'object' ? p.result : p;
+    // Evidence for another commit is stale: it does not cover this release.
+    const stale = typeof p === 'object' && p.commit && it.commit && String(p.commit).slice(0, 7) !== String(it.commit).slice(0, 7);
+    return { ok: r === 'pass' && !stale, structured: true, text: `${(typeof p === 'object' && p.summary) || String(r || '')}${stale ? ' (for another commit)' : ''}` };
+  }
   const re = { tests: /test|e2e|playwright|vitest|jest/i, security: /security|sweep/i, ci: /\bci\b/i }[kind];
   const line = arr(it.verification).find((v) => re.test(v));
   if (!line) return { ok: false, text: '' };
@@ -60,12 +65,26 @@ function shipCheck(it) {
   const tasks = releaseTasks(it.project);
   const passed = tasks.filter(taskPassed).length;
   if (!tasks.length || passed < tasks.length) why.push(`${passed} of ${tasks.length} tasks passed their checks`);
-  if (!evidence(it, 'tests').ok) why.push('tests not passing');
-  if (!evidence(it, 'security').ok) why.push('no passed security sweep');
-  const ci = it.proof && it.proof.ci ? (it.proof.ci.result || it.proof.ci) : it.pr && it.pr.ci;
-  if (ci && ci !== 'pass') why.push(`CI ${ci}`);
+  // Only structured results for this commit authorize a release; free text explains, never approves.
+  const tests = evidence(it, 'tests'); const sec = evidence(it, 'security');
+  if (!tests.ok || !tests.structured) why.push('no passed test result for this commit');
+  if (!sec.ok || !sec.structured) why.push('no passed security sweep for this commit');
+  // The newest CI signal wins: a failing or running check on the pull request beats older card evidence.
+  const prCi = it.pr && it.pr.ci;
+  const proofCi = it.proof && it.proof.ci ? (it.proof.ci.result || it.proof.ci) : null;
+  if (prCi && prCi !== 'pass') why.push(`CI ${prCi}`);
+  else if (proofCi && proofCi !== 'pass') why.push(`CI ${proofCi}`);
+  const req = requirementGaps(it.project);
+  if (req.total && req.missing.length) why.push(`${req.missing.length} of ${req.total} requirements without evidence`);
   if (it.pr && it.pr.merged) why.push('already merged');
   return { ok: !why.length, why };
+}
+
+// Requirement tracing: each task's acceptance criteria can be {id, text, test, result, commit}.
+// A criterion has evidence when its test passed and names the merged commit.
+function requirementGaps(project) {
+  const crit = releaseTasks(project).flatMap((t) => arr(t.acceptance).filter((a) => a && typeof a === 'object' && a.id).map((a) => Object.assign({ task: t.id }, a)));
+  return { total: crit.length, missing: crit.filter((a) => !(a.result === 'pass' && a.commit)).map((a) => `${a.id} (${a.task})`) };
 }
 
 // Tasks a decision holds up: from the card's own list and from tasks' blocked_by.
@@ -83,12 +102,14 @@ function lastBlocker(it) {
 function effUrgency(it) { return lastBlocker(it) ? 'now' : (it.urgency || (it.priority === 'high' ? 'now' : 'today')); }
 function blocksHtml(it) {
   const held = heldTasks(it);
-  const cont = arr(it.continues).map((x) => String(x).split(' ')[0]);
+  const live = new Set(S.tasks.filter((t) => t.project === it.project && t.status !== 'done').map((t) => t.id));
+  const cont = arr(it.continues).map((x) => String(x).split(' ')[0]).filter((id) => live.has(id) || live.has(`${it.project}--${id}`));
   if (!held.length && !cont.length && !it.if_no_answer) return '';
   const bits = [{ now: 'Now', today: 'Today', info: 'Info' }[effUrgency(it)]];
-  if (lastBlocker(it)) bits.push('Last blocker');
+  const last = lastBlocker(it);
+  if (last) bits.push('Last blocker');
   if (held.length) bits.push(`${held.join(', ')} wait${held.length === 1 ? 's' : ''}`);
-  if (cont.length) bits.push(`${cont.join(', ')} continue${cont.length === 1 ? 's' : ''}`);
+  if (cont.length && !last) bits.push(`${cont.join(', ')} continue${cont.length === 1 ? 's' : ''}`);
   return `<p class="blocks">${bits.map(esc).join(' · ')}${it.if_no_answer ? `<br><span class="hint">If you do not answer: ${esc(it.if_no_answer)}</span>` : ''}</p>`;
 }
 
@@ -100,10 +121,12 @@ function proofHtml(it) {
   const preview = it.preview_url || (it.pr && it.pr.url) || arr(it.links)[0];
   const tests = evidence(it, 'tests');
   const sec = evidence(it, 'security');
+  const req = requirementGaps(it.project);
   const rows = [
-    [tests.ok, 'Tests passed', tests.text],
+    [tests.ok && tests.structured, 'Tests passed', tests.text],
     [tasks.length > 0 && passed.length === tasks.length, 'Every task passed its checks', tasks.length ? `${passed.length} of ${tasks.length} tasks` : 'no tasks recorded'],
-    [sec.ok, 'Security sweep passed', sec.text],
+    [sec.ok && sec.structured, 'Security sweep passed', sec.text],
+    [req.total > 0 && !req.missing.length, 'Every requirement has evidence', req.total ? `${req.total - req.missing.length} of ${req.total}${req.missing.length ? `; missing: ${req.missing.slice(0, 4).join(', ')}` : ''}` : 'requirements not traced'],
     [!!preview, 'Something to click through', preview ? host(preview) : ''],
     [shots.length > 0, 'Screenshots', shots.length ? `${shots.length} attached` : ''],
   ];
@@ -151,12 +174,13 @@ function cardHtml(it, opts) {
     const pend = pendingAct[it.id];
     if (pend) parts.push(`<div class="undo" role="status"><span>${esc(DECISION_LABEL[pend.action] || pend.action)}: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
     else parts.push(`<div class="actions">
-      ${ship && ship.ok ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>${ship ? 'Accept' : 'Approve'}</button>`}
+      ${ship && ship.ok ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}"${off}>Ship it</button>` : ship ? '' : `<button class="btn primary" data-act="approve" data-id="${esc(it.id)}"${off}>Approve</button>`}
       <button class="btn" data-fb-open="${esc(it.id)}"${off}>Feedback</button>
       <button class="btn" data-act="more_info" data-id="${esc(it.id)}"${off}>More info</button>
       <button class="btn" data-act="reject" data-id="${esc(it.id)}"${off}>Not approved</button>
       ${isSnoozed(it) ? `<button class="btn" data-wake="${esc(it.id)}">Wake now</button>` : `<select class="snooze" data-snooze="${esc(it.id)}" aria-label="Snooze this card"${off}><option value="">Snooze</option><option value="1h">1 hour</option><option value="3h">3 hours</option><option value="tomorrow">Tomorrow 9:00</option><option value="monday">Monday 9:00</option></select>`}</div>`);
-    if (ship && !ship.ok && !pend) parts.push(`<p class="hint">Ship it unlocks on the lead's final release card: ${esc(ship.why.join(', '))}. Accept only records that you saw it.</p>`);
+    if (ship && ship.ok && !pend) parts.push(`<p class="hint">Ship it deploys commit <strong>${esc(String(it.commit).slice(0, 7))}</strong> to <strong>${esc(host(it.target || (S.projects.find((p) => p.name === it.project) || {}).live_url || ''))}</strong>.</p>`);
+    if (ship && !ship.ok && !pend) parts.push(`<p class="hint">Not ready to ship: ${esc(ship.why.join(', '))}. Use Feedback or More info to ask the lead; nothing is released from this card yet.</p>`);
     if (isSnoozed(it)) parts.push(`<p class="hint">Snoozed until ${esc(new Date(it.snoozed_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}. Snoozing only hides the card here${it.reversible === true && !it.change ? '; the 4-hour clock keeps running' : ''}.</p>`);
     if (saving[it.id]) parts.push('<p class="hint" role="status">Saving your answer...</p>');
     if (saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
@@ -172,14 +196,14 @@ function cardHtml(it, opts) {
     const un = unreadFor(it.id);
     const ans = S.unread.concat(S.answersAll || []).find((x) => x.item_id === it.id) || {};
     const af = arr(it.answer.attachments || ans.attachments);
-    parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? (roleOf(it.agent || '') === 'lead' ? '. The watchdog wakes the lead within the hour' : '. The lead takes it over on its next check') : ''}.</span>` : ''}</p>`);
+    parts.push(`<p class="answer"><strong>${esc(DECISION_LABEL[it.answer.decision] || it.answer.decision)}</strong> ${ago(it.answer.at)}${it.answer.text ? `: ${esc(it.answer.text)}` : ''}${af.length ? ` (${af.length} file${af.length === 1 ? '' : 's'} attached)` : ''}${un ? `<br><span class="hint">Not picked up yet${Date.now() - ms(it.answer.at) > 30 * 60000 ? '. The coordinator delivers it within the hour' : ''}.</span>` : ''}</p>`);
   }
   const proj = S.projects.find((p) => p.name === it.project) || {};
   const shipC = opts.ack && it.type === 'delivery' && it.status === 'open' ? shipCheck(it) : null;
   const shippable = shipC && shipC.ok && !superseded && (it.pr || proj.live_url || it.preview_url || arr(it.links).length);
   const shipPend = shippable && pendingAct[it.id];
   if (shipPend) parts.push(`<div class="undo" role="status"><span>Ship it: sending in a few seconds.</span><button class="btn" data-undo="${esc(it.id)}">Undo</button></div>`);
-  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable && proj.live_url ? `<p class="hint">Ship it merges commit ${esc(String(it.commit).slice(0, 7))}, deploys it and checks ${esc(host(proj.live_url))} shows the change.</p>` : shipC && it.release && !shipC.ok ? `<p class="hint">Not ready to ship: ${esc(shipC.why.join(', '))}.</p>` : ''}`);
+  else if (opts.ack) parts.push(`<div class="actions">${shippable ? `<button class="btn primary" data-act="ship" data-id="${esc(it.id)}">Ship it</button>` : ''}<button class="btn${shippable ? '' : ' primary'}" data-act="acknowledge" data-id="${esc(it.id)}">Acknowledge</button></div>${shippable ? `<p class="hint">Ship it deploys commit <strong>${esc(String(it.commit).slice(0, 7))}</strong> to <strong>${esc(host(it.target || proj.live_url || ''))}</strong> and checks the live site shows the change.</p>` : shipC && it.release && !shipC.ok ? `<p class="hint">Not ready to ship: ${esc(shipC.why.join(', '))}.</p>` : ''}`);
   if (opts.ack && saveErr[it.id]) parts.push(`<p class="error" role="alert">${esc(saveErr[it.id])}</p>`);
   if (opts.idea) parts.push(`<div class="actions">${it.status === 'kept' ? '<span class="count">Kept for after the build</span>' : `<button class="btn" data-act="keep_idea" data-id="${esc(it.id)}">Keep for later</button>`}<button class="btn" data-act="acknowledge" data-id="${esc(it.id)}">Drop</button></div>`);
   const closed = !open && !opts.ack && !opts.idea && it.status !== 'info';

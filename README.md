@@ -39,7 +39,7 @@ the lead merges, deploys and confirms the change is on your live site before it 
 
 **A leaner, faster team.** The new Lean team (lead, builder, checker) runs code review, security
 and Codex in one pass, builders merge their own checked work, and agents wake each other within a
-minute. A daily watchdog wakes any agent whose wake-up was missed.
+minute. An hourly coordinator makes sure every ready task has its agent working, wakes any agent whose wake-up was missed, and tells you once when a decision of yours is the last thing holding the team up.
 
 **A cleaner look.** Easier to read in light and dark, with clear status at a glance.
 
@@ -343,7 +343,7 @@ Set up the Agent Hub from https://github.com/giovannibrees/Agent-Hub-for-Claude-
    Also store a field "revision" in both docs with the rules version this page shows (its PAGE_RULES_REV value).
 5. Create a routine named "Agent Hub alert" with no schedule, a fresh session per run and push and email notifications on. Its prompt: relay the appended message as the final answer, plus a link to the hub, without using tools. Store its trigger id in the database: collection "config", doc "alert-relay", field "trigger_id".
 6. Publish cloud/overview.html as a second artifact with the db capability (the overview of all my project hubs). In the hub's database set collection "config", doc "overview" to {"url": <overview url>, "hub_url": <hub url>}.
-7. Create the "Agent Hub watchdog" scheduled task from docs/watchdog-prompt.md (once a day, a fresh session each time), with OVERVIEW_URL replaced by the overview's URL. Run it once and check it ends with "nothing to wake".
+7. Create the "Agent Hub coordinator" scheduled task from docs/watchdog-prompt.md (every hour, a fresh session each time), with OVERVIEW_URL replaced by the overview's URL. Run it once and check it ends with "nothing to wake".
 8. Optional: create the daily summary from docs/daily-summary-prompt.md.
 Then give me both links.
 ```

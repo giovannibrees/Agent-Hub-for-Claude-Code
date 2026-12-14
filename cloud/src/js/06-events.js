@@ -46,6 +46,8 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.filterAgent) { filters.agent = filters.agent === t.dataset.filterAgent ? '' : t.dataset.filterAgent; saveFilters(); render(); return; }
   if (t.dataset.msgOpen) { msgDrafts[t.dataset.msgOpen] = ''; render(); const i = document.querySelector(`[data-msg-input="${CSS.escape(t.dataset.msgOpen)}"]`); if (i) i.focus(); return; }
   if (t.dataset.msgSend) { sendMessage(t.dataset.msgSend, t); return; }
+  if (t.dataset.resumeAgent) { resumeAgent(t.dataset.resumeAgent); return; }
+  if (t.dataset.pauseProject) { t.disabled = true; await setProjectPause(t.dataset.pauseProject, t.dataset.pause === '1'); t.disabled = false; return; }
   if (t.dataset.rewake) { wakeTries[t.dataset.rewake] = 0; wakeAgent(t.dataset.rewake, true); return; }
   if (t.dataset.jump) { const el = document.getElementById(t.dataset.jump); if (el) { const d = el.querySelector('details'); if (d) d.open = true; el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } return; }
   if (t.id === 'bc-toggle') { const p = document.getElementById('bc-panel'); p.hidden = !p.hidden; document.getElementById('add-panel').hidden = true; if (!p.hidden) document.getElementById('bc-text').focus(); return; }

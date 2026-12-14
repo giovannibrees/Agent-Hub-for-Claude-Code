@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node tools/build.mjs && python3 demo/build.py",
     "check": "node tools/build.mjs --check",
-    "test": "node tools/build.mjs --check && node tests/run.mjs"
+    "test": "node tools/build.mjs --check && node tests/coordinator.test.mjs && node tests/run.mjs && node tests/review/regressions.mjs"
   },
   "devDependencies": {
     "playwright": "1.56.1"

@@ -86,7 +86,10 @@ function violations(it) {
 
 // A short fingerprint of what a card asks, so an answer is tied to the exact version shown.
 function cardSig(it) {
-  const s = JSON.stringify([it.title || '', arr(it.bullets), it.recommendation || '', arr(it.recommendations), it.commit || '', it.revision || '']);
+  // Everything the CEO reviews on the card: a change to any of it needs a new decision.
+  const att = arr(it.attachments).map((a) => (typeof a === 'string' ? a : [a.url || a.id || '', a.name || '']));
+  const s = JSON.stringify([it.title || '', arr(it.bullets), it.recommendation || '', arr(it.recommendations), it.commit || '', it.target || '',
+    it.revision || '', arr(it.colors), att, arr(it.verification), it.proof || null, arr(it.links), it.preview_url || '', it.change || '', it.reversible === true]);
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return String(h >>> 0);

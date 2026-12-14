@@ -25,6 +25,18 @@ every part of it.
 
 ## What's new
 
+- **Only the right work resumes:** More info, feedback and Not approved keep a task blocked;
+  only an approved card releases it. Parked tasks return to the ready queue by themselves.
+- **Release approvals cover exactly what you saw:** Ship it shows the commit and destination,
+  needs structured passing results for that commit, and any change to the card (target, colors,
+  evidence) needs a new decision. Requirements (acceptance criteria) are traced to tests and
+  commits, and the release card lists any without evidence.
+- **Pause and resume:** pause an agent or a whole project; the hub shows who reached a safe
+  checkpoint, and Resume picks up from there.
+- **Overnight coordinator:** every hour it works out which tasks are ready and wakes their free
+  owners, wakes checkers for waiting reviews, restarts agents that stopped mid-task and re-delivers
+  answers nobody picked up. When only you can unblock the team you get one alert, and each morning
+  every hub has an "Overnight on <project>" note. Its rules are a tested script, not a long prompt.
 - **Decisions that say what they hold up:** each card shows what waits on it and what continues
   ("Today · T-7 waits · T-5 continues"). When every other path runs out, the card becomes
   **Now · Last blocker** and moves to the top. Busy agents show "Working on T-5 · 1 decision
@@ -41,12 +53,12 @@ every part of it.
 - **Rules version check:** the hub warns when its stored rules are older than the page.
 - **Lower cost while agents wait:** agents rest instead of checking in every hour, and the hub
   page wakes them when you answer. Several quick answers wake an agent once, not once per answer.
-  The watchdog runs once a day as a safety net.
+  An hourly coordinator wakes agents with ready work and catches missed wakes.
 - **Memory and fresh sessions:** each agent keeps a short memory document in the hub (progress,
   your decisions, what it already told you). After a task or a long session it hands over, and the
   next wake starts a fresh session from that memory instead of reloading a long transcript.
 - **Overview page:** every project hub in one place, with one "Needs you" inbox that links to the
-  exact card in each hub, stalled agents and spend. The watchdog refreshes it once a day, and each lead updates its row when it posts a card.
+  exact card in each hub, stalled agents and spend. The coordinator refreshes it every hour, and each lead updates its row when it posts a card.
 - **Proof of work on deliveries:** a checklist on every delivery card (tests ran, every task passed
   its checks, security sweep, something to click through, screenshots) that names what is missing.
 - **Only what needs me:** a button that hides everything except the cards waiting for you, handy
@@ -80,8 +92,8 @@ every part of it.
 - **Lean team:** one checker runs code review, security and Codex in one pass, and builders merge
   their own checked work, so finished work no longer waits for the lead. See
   [Pick a team](#pick-a-team).
-- **Faster wakes and a watchdog:** agents and your answers wake the next agent in about a minute,
-  and a watchdog wakes any agent that missed its check. See [Keeping agents awake](#keeping-agents-awake).
+- **Faster wakes and a coordinator:** agents and your answers wake the next agent in about a minute,
+  and the hourly coordinator wakes any agent that has ready work or missed a wake. See [Keeping agents awake](#keeping-agents-awake).
 - **New look:** a cleaner, easier-to-read design in light and dark.
 - **Claude + Codex team:** OpenAI's Codex reviews every task as a second opinion. See
   [Claude leads, Codex reviews](#claude-leads-codex-reviews).
@@ -108,21 +120,14 @@ sample projects, agents and cards. It is built from `demo/` in this repo (`pytho
 
 ## 2. Set up your hub
 
-You do not need to copy any files. Paste this into any Claude chat or Claude Code session that
-can create artifacts:
+Use the setup prompt in the README ("Set it up in 3 steps"): paste it into any Claude chat or
+Claude Code session that can create artifacts. It publishes your first hub and the overview page,
+stores the rules with their version, creates the alert relay and the hourly coordinator, and can
+add the daily summary. Before you trust it, check that your first hub appears on the overview page
+and that a coordinator run ends with "nothing to do" for it.
 
-```text
-Set up the Agent Hub from https://github.com/giovannibrees/Agent-Hub-for-Claude-Code for me:
-1. Publish cloud/agent-hub.html as an artifact with the db and assets capabilities, and the mcp capability for the "Claude Code Remote" connector with the tools list_environments, create_session, get_session, create_trigger and fire_trigger.
-2. Replace HUB_URL_PLACEHOLDER in the page with the artifact's own URL and publish it again to the same URL.
-3. Store the text of cloud/PROTOCOL.md in the artifact's database: collection "config", doc "protocol", field "text".
-4. Store the text of ROLES.md the same way: collection "config", doc "roles", field "text".
-5. Create a routine named "Agent Hub alert" with no schedule, a fresh session per run and push and email notifications on. Its prompt: relay the appended message as the final answer, plus a link to the hub, without using tools. Store its trigger id in the database: collection "config", doc "alert-relay", field "trigger_id".
-Then give me the link.
-```
-
-Claude publishes a private page and gives you its link. Bookmark it and add it to your phone's
-home screen. You do this once: the same page serves all your projects.
+Every project gets its own hub; the overview page lists them all. Bookmark the overview and add it
+to your phone's home screen.
 
 The page is private, so only you can open it. To give a colleague access, use the page's Share menu.
 
@@ -689,9 +694,11 @@ The full rules are in [cloud/PROTOCOL.md](../cloud/PROTOCOL.md). In short:
 When an agent hands work to another, and when you answer a card or send a message, the next agent
 gets a one-off wake-up in its own session about a minute later, instead of waiting for its timed
 check. Several quick answers wake an agent once. An agent that handed over starts a fresh session
-from its memory instead. The **Agent Hub watchdog** scheduled task runs once a day and wakes any
-agent with unread work whose wake-up was missed. Set it up once by asking Claude Code: "Create the Agent Hub watchdog
-scheduled task from docs/watchdog-prompt.md".
+from its memory instead. The **Agent Hub coordinator** scheduled task runs every hour: it wakes the owner of every ready
+task that is free, wakes checkers for waiting reviews, restarts agents that stopped mid-task,
+delivers answers nobody picked up, alerts you once when a card of yours is the last blocker, and
+writes an "Overnight on <project>" note each morning. Set it up once by asking Claude Code:
+"Create the Agent Hub coordinator scheduled task from docs/watchdog-prompt.md".
 
 ### Keeping cost down
 
@@ -712,7 +719,7 @@ scheduled task from docs/watchdog-prompt.md".
 | Answers do not save | The page shows "Not saved" on the card and an **Allow saving** banner. Click it and allow the page's database, then answer again. |
 | No **Start in the cloud** button | The page was published without the Claude Code connector, or you turned it off in the page's Permissions menu. Paste the start lines instead. |
 | "Your organization does not allow starting sessions from a page" | Use **Copy start request** on the project card and paste it into a Claude Code session you start yourself. |
-| Your answer did not reach the agent | The page wakes the agent within about a minute. If that wake fails, the agent's row says "Couldn't wake" with a **Retry** button, and the page retries twice by itself. If the page was closed before the wake went out, the daily watchdog wakes the agent the next morning (07:21 Lisbon by default): that is the longest an answer can wait. |
+| Your answer did not reach the agent | The page wakes the agent within about a minute. If that wake fails, the agent's row says "Couldn't wake" with a **Retry** button, and the page retries twice by itself. If the page was closed before the wake went out, the hourly coordinator delivers it: the longest an answer waits is about an hour. |
 | An agent asked you in its own chat | Tell it: "Use the hub for questions." The protocol says the hub is the only channel. |
 | A UI card has no screenshot | The card shows a warning. Click **More info** and ask for the screenshot. |
 | The page says it needs its database | Open the link on claude.ai while signed in. |

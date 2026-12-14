@@ -33,9 +33,12 @@ cleanup, docs.
    When a step needs a decision: save your progress first, then pause only the affected steps
    and the steps that truly depend on them, and set the task's `blocked_by` (section 4).
    Continue the independent steps of your current task first. If none remain, park the task:
-   `update` it with `parked: {card, branch, commit, next_step}` and pick your next eligible task
-   (section 4, "Choose your next task"). One active build per builder.
-6. Four-hour rule: an unanswered question that is reversible becomes eligible to proceed with
+   commit your work to its branch, then `update` the task with `status: "ready-for-dev"`,
+   `parked: {card, branch, commit, next_step}` and its `blocked_by`, so it leaves active work and
+   returns to the ready queue by itself once every blocker clears. Then pick your next eligible
+   task (section 4, "Choose your next task"). One active build per builder.
+6. Four-hour rule (never for "To do for you" cards: only the CEO can do those): an unanswered
+   question that is reversible becomes eligible to proceed with
    your own recommendation after 4 hours (section 5); you apply it the next time you are awake,
    and a CEO answer that arrives first always wins. Not reversible (deleting, payments, anything
    public-facing, production data) or a scope change: wait for the CEO. No exceptions.
@@ -48,8 +51,12 @@ cleanup, docs.
 9. Post a status item at least every 2 hours while working.
 10. Directives have a `kind`. `instruct` (also when `kind` is missing) is binding work within the
     approved scope. `ask` asks for information: answer it, and treat it as granting no permission
-    for anything. `pause` stops the named task, or the whole project, at the next safe checkpoint
-    (work saved, nothing half-merged). A change of scope or a release still needs its own card.
+    for anything. `pause` stops the named `task` (or all your work when it names none) at the next
+    safe checkpoint: work committed, nothing half-merged. Then `update` your agents doc with
+    `{"state": "paused", "paused_task": "<id or empty>", "pause_requested_at": null}` and reply
+    "Paused at <checkpoint>". While paused, claim nothing. `resume` continues from that checkpoint:
+    set `state` back and carry on. A project with `paused: true` claims nothing new either.
+    A change of scope or a release still needs its own card.
     Directives from the lead are binding work within scope.
 11. The hub is the only channel. Reach another agent with a `directives` document; there is no
     other messaging tool between agents. Anything about a screen or layout (bugs included) carries
@@ -141,9 +148,14 @@ page as the prompt). Then `update` its doc with the new `session_id`, `started_a
 `previous_session_id` and `fresh_next: false`.
 An agent without a `session_id` picks the work up on its own next check. Never use
 `fire_trigger` to wake an agent: firing a task starts a new, empty session instead of waking the
-agent's own. Do not create standing "wake" tasks. The hub's watchdog, a few times a day, wakes
-an agent that has unread answers or directives older than 30 minutes, or that is past a
-`next_check_at` it set (a missed wake).
+agent's own. Do not create standing "wake" tasks. The hub's coordinator runs every hour: it wakes
+the free owner of every eligible task (parked tasks included), checkers for waiting reviews, an
+agent with no heartbeat for 90 minutes while a task is in progress, anyone with answers or
+directives unread for 30 minutes or picked up without a reply, and the agent of a reversible card
+whose four-hour default is due. It tells the lead about work held by a stopped agent and about an
+agent that does not pick up the same work after two wakes. It writes `coord_woke_at`,
+`coord_wakes` and `coord_last` on agents docs and `coord_note_*` on projects; never change those
+fields. Its wake says why it woke you: start there.
 
 ## 3. Posting items
 
@@ -204,7 +216,7 @@ doc_id `overview` for its `url` (none: skip). Then on that url `set` collection 
 `<project>`: `{project, hub_url: HUB, phase, needs_you: <open needs_me items>, stalled: <agents
 asleep or never checked in>, working: <agents seen in the last 30 min>, tasks_done, tasks_total,
 spent_usd, budget_usd, doing: "<one line>", top_needs: [{id, title, urgency, at}] (newest 5 open
-needs_me items), updated_at: <now>}`. The watchdog also refreshes these rows once a day.
+needs_me items), updated_at: <now>}`. The coordinator also refreshes these rows every hour.
 
 ### Phone alerts
 
@@ -242,9 +254,13 @@ a push and an email. One alert per item, never for status, idea or delivery item
   moves `backlog -> ready-for-dev -> in-progress -> review -> done`.
 - `depends_on` holds the tasks that must be merged and done first. `blocked_by` holds what else
   holds the task up, each `{"type": "decision" | "input" | "job", "id": "<item id or name>",
-  "note": "<one line>", "resolved": false}`: a decision is a card id (resolved when the card is
-  answered), an input is something the CEO must provide, a job is something outside the hub (a
-  deploy, a CI run). Write the link only on the task; the hub shows each card's held-up tasks
+  "note": "<one line>", "resolved": false}`: a decision is a card id, an input is something the
+  CEO must provide, a job is something outside the hub (a deploy, a CI run). A decision clears
+  only when the newest version of its card (follow `reply_to`) is approved or took the four-hour
+  default. More info keeps it pending. Feedback that needs another approval keeps it pending
+  through the revised card. Not approved sends the work it held to the lead for a new plan; it
+  resumes only when an approved alternative removes the blocker. A `depends_on` task that does not
+  exist counts as not done. A reply can close a card while its decision still blocks the task. Write the link only on the task; the hub shows each card's held-up tasks
   from it. Remove the entry (or set `resolved: true`) when it no longer holds the task up.
 - Choose your next task: a task is eligible when it is `ready-for-dev`, every `depends_on` task
   is `done`, nothing in `blocked_by` is open, the project is not paused or stopped for budget,
@@ -255,6 +271,10 @@ a push and an email. One alert per item, never for status, idea or delivery item
   conflict someone else claimed it: read again and choose again. When the work needs another
   role or owner, ask the lead to reassign it with a directive. Nothing eligible: rest (section 2,
   step 5) and say why in `doing`.
+- `acceptance` entries can be objects `{"id": "AC-1", "text": "Given ... when ... then ...",
+  "test": "<test name>", "result": "pass", "commit": "<merged commit>"}`. The builder fills
+  `test`, `result` and `commit` for each criterion when it merges; the release card lists any
+  criterion without passing evidence, and Ship it stays off until none is missing.
 - `files` lists the files or areas the task may touch. Tasks with overlapping `files` never run
   at the same time. `depends_on` lists earlier task ids that must be done first.
 - A task's `epic` must be one of the project's `scope` entries. Work outside the scope is an idea.
@@ -489,9 +509,12 @@ Releases and production:
 - Ready to ship means: every task `done` with all checks passed, the full test suite and build
   pass on the merged project branch, CI passes where the repo has it, and the final security
   sweep found no critical or high issues. Then post ONE release card: a delivery with
-  `release: true`, the exact `commit` and `target`, and `proof` with structured results
-  (`tests`, `security`, `ci` each `{"result": "pass", "summary"}`), plus `pr` or the project
-  branch link. Only this card offers Ship it; other agents' deliveries never do. Then wait.
+  `release: true`, the exact `commit` and `target`, and `proof` with structured results for that
+  same commit (`tests`, `build`, `security`, `ci` each `{"result": "pass", "summary", "commit"}`),
+  plus `pr` or the project branch link. Only this card offers Ship it; other agents' deliveries
+  never do. A failing or running pull request check, a result for another commit, or a criterion
+  without evidence keeps Ship it off. Any change to the card after the CEO saw it (commit, target,
+  evidence, attachments) needs a new card version. Then wait.
 
 Ship it (an answer with decision `ship` on the release card):
 - Recheck before you act: the answer has `via: "page"`, the card is the release card

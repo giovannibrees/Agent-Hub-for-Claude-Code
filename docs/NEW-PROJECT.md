@@ -27,7 +27,7 @@ gives you a request to paste into Claude Code. Claude then follows the steps bel
    `{"url": "<overview page url>", "hub_url": "<new hub url>"}` (copy the overview url from the
    hub named in the request; if that hub has no `config/overview`, publish `cloud/overview.html`
    as a new artifact with the `db` capability first and use its url), and on the overview page `set` `hubs/<project>` with
-   `{project, hub_url, phase: "planning", needs_you: 0, updated_at}`. The watchdog reads the
+   `{project, hub_url, phase: "planning", needs_you: 0, updated_at}`. The coordinator reads the
    overview's hub list once a day, so it now wakes this project's agents too.
 8. Reply with the new hub link. The CEO opens it once and allows the database and the Claude Code
    Remote connector.

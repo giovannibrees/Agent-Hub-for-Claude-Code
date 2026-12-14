@@ -220,6 +220,8 @@ function agentState(a, waitingOnYou) {
   const pending = typeof waitingOnYou === 'number' ? waitingOnYou : (waitingOnYou ? 1 : 0);
   const decisions = pending ? ` · ${pending} decision${pending === 1 ? '' : 's'} pending` : '';
   if (a.state === 'stopped') return { key: 'stopped', label: 'Stopped' };
+  if (a.state === 'paused') return { key: 'stopped', label: `Paused at a safe checkpoint${a.paused_task ? ` (${a.paused_task})` : ''}` };
+  if (a.pause_requested_at) return { key: 'working', label: 'Pausing: finishing to a safe checkpoint' };
   if (a.state === 'delivered' && !(Date.now() - ms(a.last_seen) < STALE_MIN * 60000)) return { key: 'done', label: 'Done' };
   if (neverCheckedIn(a)) return { key: 'stalled', label: 'Never started' };
   if (isAsleep(a)) return { key: 'stalled', label: 'Stalled' };
@@ -258,6 +260,8 @@ function renderAgents() {
       : a.state === 'delivered' && !running ? '<p>Delivered</p>'
       : a.last_status_title ? `<p title="${esc(a.last_status_title)}">${esc(a.last_status_title)}</p>` : '';
     const open = Object.prototype.hasOwnProperty.call(msgDrafts, a.agent);
+    const storedFail = !wakeErr[a.agent] && a.wake_error && ms(a.wake_failed_at) > ms(a.wake_at) && !((lastWake[a.agent] || 0) > ms(a.wake_failed_at)) ? a.wake_error : '';
+    if (storedFail) wakeErr[a.agent] = storedFail;
     const wakeLine = wakeErr[a.agent] ? `<div class="error wake-err" role="alert">Couldn't wake ${esc(a.agent)} (${esc(wakeErr[a.agent])}). <button class="link" data-rewake="${esc(a.agent)}">Retry</button></div>` : '';
     const nudge = st.key === 'stalled' && !isLimited(a) && a.session_id && triggerOn && mcp
       ? `<div class="agent-links">${nudged[a.agent] ? '<span class="hint" role="status">Nudged</span>' : `<button class="link" data-nudge="${esc(a.agent)}">Nudge</button>`}</div>` : '';
@@ -266,7 +270,7 @@ function renderAgents() {
         <button class="agent-name" data-filter-agent="${esc(a.agent)}" title="Show only this agent">${esc(a.agent)}</button>
         <span class="agent-when">${when}</span></div>
       <p><span class="st st-${st.key}">${esc(st.label)}</span> ${sub}</p>${third}
-      ${nudge}${wakeLine}
+      ${nudge}${wakeLine}${a.state === 'paused' || a.pause_requested_at ? `<div class="agent-links"><button class="link" data-resume-agent="${esc(a.agent)}">Resume</button></div>` : ''}
       ${threadHtml(a)}
       ${cloudHtml(a, running)}
       ${open ? `<div class="row"><select class="msg-kind" data-msg-kind="${esc(a.agent)}" aria-label="Kind of message">${[['ask', 'Ask'], ['instruct', 'Instruct'], ['pause', 'Pause']].map(([v, l]) => `<option value="${v}"${(msgKind[a.agent] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input type="text" id="msg-${esc(slug(a.agent))}" data-msg-input="${esc(a.agent)}" value="${esc(msgDrafts[a.agent])}" placeholder="${{ ask: 'Ask', instruct: 'Instruct', pause: 'What to pause' }[msgKind[a.agent] || 'ask']} ${esc(a.agent)}" maxlength="500"><button class="btn primary" data-msg-send="${esc(a.agent)}">${msgOffer[a.agent] ? 'Send anyway' : 'Send'}</button></div>${msgOffer[a.agent] ? `<p class="hint" data-pending="${esc(msgOffer[a.agent])}">This reads like a new project. <button type="button" class="link" data-new-project="1">Start it as a new project</button></p>` : ''}`

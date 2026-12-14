@@ -225,7 +225,7 @@ test('Ship it only on the lead release card with every check passed', async () =
     await db.doc('items/i4').update({ proof: null, verification: ['Tests failed: 3 of 84', 'security sweep pending'] }); });
   await p.waitForTimeout(300);
   const t = await c.textContent();
-  check(await c.locator('[data-act=ship]').count() === 0 && /tests not passing/.test(t) && /no passed security sweep/.test(t), `failed evidence accepted: ${t.slice(0, 300)}`);
+  check(await c.locator('[data-act=ship]').count() === 0 && /no passed test result/.test(t) && /no passed security sweep/.test(t), `failed evidence accepted: ${t.slice(0, 300)}`);
   check(await c.locator('.proof li.yes', { hasText: 'Tests passed' }).count() === 0, 'failed tests ticked');
   // A builder's delivery is never shippable.
   const b = card(p, 'Login and password reset', '#deliveries-old');
@@ -765,6 +765,36 @@ test('A team needs exactly one lead and unique names', async () => {
   await p.fill('#f-agents', 'lead, builder, builder');
   await p.click('#f-submit'); await p.waitForTimeout(300);
   check(/Two agents are called/.test(await p.textContent('#add-error')), 'duplicate names accepted');
+  await p.done();
+});
+
+
+test('Pause and resume a project: agents get the message and show when they reached a checkpoint', async () => {
+  const p = await open({ faults: { mcpDelay: 0 } });
+  const proj = p.locator('.project', { hasText: 'gym-app' }).first();
+  await proj.locator('[data-pause-project]').click(); await p.waitForTimeout(500);
+  check((await dbGet(p, 'projects/gym-app')).paused === true, 'project not paused');
+  const dirs = await p.evaluate(async () => (await (await window.HUB_DEMO.use('db')).collection('directives').get()).docs.map((d) => d.data()).filter((d) => d.kind === 'pause'));
+  check(dirs.length >= 5, `pause messages: ${dirs.length}`);
+  check(/Pausing: finishing to a safe checkpoint/.test(await p.locator('#agents .agent', { hasText: 'builder-gym-app' }).first().textContent()), 'no pausing state');
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db'); await db.doc('agents/builder-gym-app').update({ state: 'paused', paused_task: 'T-5', pause_requested_at: null }); });
+  await p.waitForTimeout(300);
+  check(/Paused at a safe checkpoint \(T-5\)/.test(await p.locator('#agents .agent', { hasText: 'builder-gym-app' }).first().textContent()), 'no paused state');
+  check(/1 of 6 agents at a safe checkpoint/.test(await proj.locator('.pstatus').textContent()), 'project line does not count checkpoints');
+  await proj.locator('[data-pause-project]').click(); await p.waitForTimeout(500);
+  check((await dbGet(p, 'projects/gym-app')).paused === false, 'project not resumed');
+  await p.done();
+});
+
+test('The release card lists requirements without evidence and keeps Ship it off', async () => {
+  const p = await open();
+  await passAll(p);
+  await p.evaluate(async () => { const db = await window.HUB_DEMO.use('db');
+    await db.doc('tasks/T-7').update({ acceptance: [{ id: 'AC-7.1', text: 'Pay by card', test: 'checkout.spec', result: 'pass', commit: '4f2c9a1' }, { id: 'AC-7.2', text: 'Refund within 7 days' }] }); });
+  await p.waitForTimeout(300);
+  const c = card(p, 'Booking flow released', '#deliveries');
+  const t = await c.textContent();
+  check(await c.locator('[data-act=ship]').count() === 0 && /1 of 2 requirements without evidence/.test(t) && /AC-7\.2 \(T-7\)/.test(t), `requirements: ${t.slice(0, 400)}`);
   await p.done();
 });
 

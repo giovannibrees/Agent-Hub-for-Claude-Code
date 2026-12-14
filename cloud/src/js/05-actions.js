@@ -72,6 +72,7 @@ function saveMessage(e) {
   if (code === 'quota_exceeded') return 'The hub database is full. Delete old items at the bottom of the page, then try again.';
   if (NO_SAVE.includes(code)) { showPermBanner(); return `Not saved: this page may not save to its database (${code}). Use "Allow saving" at the top, then try again.`; }
   if (code === 'not_saved') return 'Not saved: the database did not keep your answer. Reload the page and try again.';
+  if (code === 'unknown_outcome') return 'Not sure it saved: the connection dropped mid-save. Reload the page and check this card before answering again.';
   if (code === 'busy') return 'Not saved: this card is being answered right now (another device or the agent). Wait a moment, then reload.';
   if (code === 'already_decided') return 'Not saved: this card was already decided (on another device or by the agent). Nothing changed.';
   if (code === 'changed') return 'Not saved: the card changed after you clicked. Read the new version, then answer again.';
@@ -148,9 +149,10 @@ async function act(id, action, text, sig) {
       // default, cannot both decide it), read it again and check it is still the card you saw.
       const ref = db.doc(`items/${id}`);
       if (typeof ref.acquire === 'function') {
+        // A lock that cannot be confirmed is treated as taken: never decide without it.
         let lock = null;
-        try { lock = await ref.acquire({ holder: `page-${PAGE_ID}`, ttlMs: 15000 }); } catch (x) { lock = null; }
-        if (lock && lock.acquired === false) throw { code: 'busy' };
+        try { lock = await ref.acquire({ holder: `page-${PAGE_ID}`, ttlMs: 15000 }); } catch (x) { throw { code: 'busy' }; }
+        if (!lock || lock.acquired !== true) throw { code: 'busy' };
       }
       const cur = await ref.get();
       const c = cur.exists ? Object.assign({ id }, cur.data()) : null;
@@ -160,17 +162,23 @@ async function act(id, action, text, sig) {
       if (action === 'ship') { const sc = shipCheck(c); if (!sc.ok) throw { code: 'not_shippable', message: sc.why.join(', ') }; }
       const prior = await db.doc(`answers/${id}`).get();
       if (prior.exists && prior.data().decision !== 'auto') throw { code: 'already_decided' };
-      await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
-        per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files,
-        card_sig: cardSig(c), commit: action === 'ship' ? (c.commit || null) : null }));
-      const check = await db.doc(`answers/${id}`).get();
-      if (!check.exists) throw { code: 'not_saved' };
-      // The card is the record the page shows. If it cannot be updated, remove the answer again,
-      // so an agent never acts on a decision the page reports as not saved.
+      // From the first write on, any failure removes the answer again, so an agent never acts on a
+      // decision the page reports as not saved. The card update comes last: it is the record.
+      let written = false;
       try {
+        await write(() => db.doc(`answers/${id}`).set({ item_id: id, agent: to, project: it.project, title: it.title, decision: action, via: 'page', text: text || '',
+          per_question: perQ, recommendation: it.recommendation || null, meaning: MEANING[action], answered_at: now, read: false, attachments: files,
+          card_sig: cardSig(c), commit: action === 'ship' ? (c.commit || null) : null, target: action === 'ship' ? (c.target || null) : null }));
+        written = true;
+        const check = await db.doc(`answers/${id}`).get();
+        if (!check.exists) throw { code: 'not_saved' };
         await write(() => ref.update({ status: 'answered', needs_me: false, answer: { decision: action, text: text || '', at: now, attachments: files, card_sig: cardSig(c) } }));
       } catch (e2) {
-        try { await db.doc(`answers/${id}`).delete(); } catch (x) { /* best effort */ }
+        if (written) {
+          let gone = false;
+          for (let n = 0; n < 3 && !gone; n++) { try { await db.doc(`answers/${id}`).delete(); gone = true; } catch (x) { /* retry */ } }
+          if (!gone) throw { code: 'unknown_outcome' };
+        }
         throw e2;
       }
       delete drafts[id]; delete fbFiles[id];
@@ -227,7 +235,9 @@ async function sendMessage(agent, btn) {
   btn.disabled = true;
   try {
     const ag = S.agents.find((a) => a.agent === agent) || {};
-    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind: msgKind[agent] || 'ask', text, timestamp: new Date().toISOString(), read: false });
+    const kind = msgKind[agent] || 'ask';
+    await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind, task: kind === 'pause' ? (ag.current_task || null) : null, text, timestamp: new Date().toISOString(), read: false });
+    if (kind === 'pause') { try { await db.doc(`agents/${agent}`).update({ pause_requested_at: new Date().toISOString() }); } catch (x) { /* shown once the agent confirms */ } }
     wakeAgent(agent, true);
     delete msgDrafts[agent];
     render();
@@ -312,3 +322,26 @@ document.getElementById('add-form').addEventListener('submit', async (e) => {
   btn.disabled = false;
 });
 
+
+// Resume a paused agent: a directive it acts on, and the pause marks cleared.
+async function resumeAgent(agent) {
+  const ag = S.agents.find((a) => a.agent === agent);
+  if (!ag || !db) return;
+  await db.collection('directives').add({ to: agent, project: ag.project || '', from: 'ceo', via: 'page', kind: 'resume', task: ag.paused_task || null, text: 'Resume your paused work from its checkpoint.', timestamp: new Date().toISOString(), read: false });
+  try { await db.doc(`agents/${agent}`).update({ pause_requested_at: null }); } catch (x) { /* best effort */ }
+  wakeAgent(agent, true);
+}
+// Pause or resume a whole project: the flag stops new claims (agents and the coordinator respect
+// it) and every agent gets a pause or resume message.
+async function setProjectPause(project, pause) {
+  if (!db) return;
+  const now = new Date().toISOString();
+  await db.doc(`projects/${project}`).update({ paused: !!pause, paused_at: pause ? now : null });
+  for (const a of S.agents.filter((x) => x.project === project && x.state !== 'stopped')) {
+    await db.collection('directives').add({ to: a.agent, project, from: 'ceo', via: 'page', kind: pause ? 'pause' : 'resume', task: null,
+      text: pause ? 'Pause the whole project at your next safe checkpoint.' : 'The project is resumed: carry on from your checkpoint.', timestamp: now, read: false });
+    if (pause) { try { await db.doc(`agents/${a.agent}`).update({ pause_requested_at: now }); } catch (x) { /* best effort */ } }
+    else { try { await db.doc(`agents/${a.agent}`).update({ pause_requested_at: null }); } catch (x) { /* best effort */ } }
+    wakeAgent(a.agent, true);
+  }
+}
