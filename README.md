@@ -25,6 +25,20 @@ You answer a question with one click, from your desk or your phone, and never op
 **Try it first:** the [demo hub](https://claude.ai/artifact/9mGDgzk2MaJXm4EzJMg74A) runs with sample
 projects and agents. Approve cards, start agents, set a budget: nothing is saved.
 
+## Who it is for
+
+Agent Hub is for people who build software with Claude Code: an app, a SaaS, a website or an
+internal tool, built by several agents that need planning, review and testing.
+
+You probably do not need it if:
+
+- you use Claude mainly for writing, research, email or analysis
+- your projects are small enough for one Claude Code session to finish
+- you have no GitHub repository for the agents to work in
+
+Not sure? Open the [demo hub](https://claude.ai/artifact/9mGDgzk2MaJXm4EzJMg74A) first. It needs no
+setup and changes nothing on your account.
+
 ---
 
 ## What's new
@@ -347,6 +361,18 @@ Set up the Agent Hub from https://github.com/giovannibrees/Agent-Hub-for-Claude-
 8. Optional: create the daily summary from docs/daily-summary-prompt.md.
 Then give me both links.
 ```
+
+**Why the setup asks for these permissions.** Claude may ask before it runs the steps above, which
+is right for any repository it has not seen. The hub needs each permission for one job:
+
+- `create_session` and `get_session` start your agents as Claude Code sessions and show their status.
+- `create_trigger` and `fire_trigger` run the hourly coordinator and send you an alert when an
+  agent needs you.
+- The database stores your cards and the agent rules, private to your account.
+
+Everything runs on your own Claude plan and under your account. The hub page sends your data to
+no other service. The one exception is the optional **Claude + Codex** team, which sends each change
+to OpenAI's Codex for review.
 
 You get two private links: the hub for your first project, and the overview of all your projects.
 Bookmark both, and add the overview to your phone's home screen. Every new project gets its own
