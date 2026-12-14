@@ -6,6 +6,9 @@ Claude Code session: "Create a scheduled task named Agent Hub daily summary, eve
 my time, a fresh session each time, no notifications, with the prompt in
 docs/daily-summary-prompt.md (replace OVERVIEW_URL with my overview page's URL)."
 
+**It needs the Claude Code Remote connector** (to call the alert relay). After creating the task, open
+it in your scheduled tasks on claude.ai and add that connector, or the summary is written but never sent.
+
 ## Prompt
 
 You write the CEO's daily Agent Hub summary. Unattended run: never ask questions, be quick.

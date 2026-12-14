@@ -25,6 +25,11 @@ next task" (cloud/PROTOCOL.md section 4), covered by simulated-clock tests in
 `tests/coordinator.test.mjs`. The run only reads the hubs, runs the script and carries out what it
 returns.
 
+**It needs the Claude Code Remote connector.** Without it the run can read the hubs but cannot wake
+or start agents. After creating the task, open it in your scheduled tasks on claude.ai and add the
+Claude Code Remote connector. A run without it says "CONNECTOR MISSING" and shows a Coordinator row
+that needs you on the overview page.
+
 Create it once from a Claude Code session: "Create a scheduled task named Agent Hub coordinator,
 every hour, a fresh session each time, no notifications, with the prompt in docs/watchdog-prompt.md
 (replace OVERVIEW_URL with my overview page's URL)." Recovery window: an answer reaches its agent
